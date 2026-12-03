@@ -15,8 +15,7 @@ A Chrome / Edge (Manifest V3) extension for [`https://holodex.net/multiview`](ht
 1. Open `chrome://extensions` (or `edge://extensions` in Microsoft Edge).
 2. Enable **Developer mode** (toggle in the top-right corner).
 3. Click **Load unpacked**.
-4. Select this folder:
-   `C:\Users\USER\.gemini\antigravity\scratch\holodex-multiview-focus-extension`
+4. Select the folder
 5. Open (or reload) `https://holodex.net/multiview`, add your streams, and press `1`–`9`.
 
 ## Popup Settings
