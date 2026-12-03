@@ -1,0 +1,72 @@
+{
+  "manifest_version": 3,
+  "name": "Holodex Multiview Focus",
+  "version": "1.0.0",
+  "description": "Multicam focus mode for holodex.net/multiview: press 1-9 to spotlight a stream fullscreen and automatically duck other streams.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://holodex.net/*",
+    "https://www.youtube.com/*",
+    "https://www.youtube-nocookie.com/*",
+    "https://player.twitch.tv/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Holodex Multiview Focus",
+    "default_popup": "src/popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://holodex.net/*"
+      ],
+      "js": [
+        "src/content/holodex.js"
+      ],
+      "css": [
+        "src/content/holodex.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/embed/*",
+        "https://www.youtube-nocookie.com/embed/*",
+        "https://player.twitch.tv/*"
+      ],
+      "all_frames": true,
+      "world": "MAIN",
+      "js": [
+        "src/content/player-main.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/embed/*",
+        "https://www.youtube-nocookie.com/embed/*",
+        "https://player.twitch.tv/*"
+      ],
+      "all_frames": true,
+      "world": "ISOLATED",
+      "js": [
+        "src/content/player-keys.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Holodex Multiview Focus</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="header">
+        <div>
+          <h1 class="title">Holodex Focus</h1>
+          <p class="subtitle" id="tab-status">Checking active tab...</p>
+        </div>
+        <label class="switch" title="Enable extension">
+          <input type="checkbox" id="enabled" />
+          <span class="slider"></span>
+        </label>
+      </header>
+
+      <section class="card" id="quick-switch-card" hidden>
+        <div class="card-header">
+          <span class="label">Quick Focus</span>
+          <button type="button" class="link-btn" id="exit-focus-btn" hidden>Exit Focus</button>
+        </div>
+        <div class="stream-pills" id="stream-pills"></div>
+      </section>
+
+      <section class="card">
+        <div class="slider-row">
+          <div class="slider-label-row">
+            <label for="focusedVolume" class="label">Highlighted Stream Volume</label>
+            <span class="value" id="focusedVolumeVal">100%</span>
+          </div>
+          <input type="range" id="focusedVolume" min="0" max="100" step="5" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label-row">
+            <label for="duckVolume" class="label">Background Streams Volume</label>
+            <span class="value" id="duckVolumeVal">50%</span>
+          </div>
+          <input type="range" id="duckVolume" min="0" max="100" step="5" />
+          <div class="presets">
+            <button type="button" class="preset-btn" data-duck="0">0%</button>
+            <button type="button" class="preset-btn" data-duck="25">25%</button>
+            <button type="button" class="preset-btn" data-duck="50">50%</button>
+            <button type="button" class="preset-btn" data-duck="75">75%</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card toggles">
+        <label class="toggle-row">
+          <span>Browser fullscreen on focus</span>
+          <input type="checkbox" id="useFullscreen" />
+        </label>
+        <label class="toggle-row">
+          <span>Auto-unmute highlighted stream</span>
+          <input type="checkbox" id="unmuteFocused" />
+        </label>
+        <label class="toggle-row">
+          <span>Show stream badges (1–9)</span>
+          <input type="checkbox" id="showBadges" />
+        </label>
+        <label class="toggle-row">
+          <span>Show floating Focus HUD</span>
+          <input type="checkbox" id="showHud" />
+        </label>
+      </section>
+
+      <footer class="shortcuts">
+        <div><kbd>1</kbd>–<kbd>9</kbd> Focus / toggle stream</div>
+        <div><kbd>0</kbd> or <kbd>Esc</kbd> Exit focus</div>
+      </footer>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

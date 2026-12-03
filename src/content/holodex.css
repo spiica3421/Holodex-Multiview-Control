@@ -1,0 +1,208 @@
+/* Holodex Multiview Focus Extension Styles */
+
+.hfe-cell-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 30;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: rgba(15, 18, 28, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #f8fafc;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 22px;
+  text-align: center;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  user-select: none;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  opacity: 0.85;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.vue-grid-item:hover > .hfe-cell-badge {
+  opacity: 1;
+  border-color: rgba(99, 179, 237, 0.75);
+}
+
+html.hfe-focus-active .hfe-cell-badge {
+  display: none !important;
+}
+
+html.hfe-focus-active,
+html.hfe-focus-active body {
+  overflow: hidden !important;
+}
+
+/* Keep non-focused cells mounted & playing behind the focused cell */
+html.hfe-focus-active .vue-grid-layout .vue-grid-item:not(.hfe-focus-target) {
+  pointer-events: none !important;
+  z-index: 1 !important;
+}
+
+html.hfe-focus-active header.mv-toolbar {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Focused cell fills the entire viewport cleanly */
+html.hfe-focus-active .vue-grid-layout .vue-grid-item.hfe-focus-target {
+  position: fixed !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  transform: none !important;
+  z-index: 99990 !important;
+  background: #000 !important;
+}
+
+html.hfe-focus-active .vue-grid-item.hfe-focus-target > .vue-resizable-handle,
+html.hfe-focus-active .vue-grid-item.hfe-focus-target .cell-control,
+html.hfe-focus-active .vue-grid-item.hfe-focus-target .dimensions,
+html.hfe-focus-active .vue-grid-item.hfe-focus-target .v-overlay {
+  display: none !important;
+}
+
+html.hfe-focus-active .vue-grid-item.hfe-focus-target .mv-cell,
+html.hfe-focus-active .vue-grid-item.hfe-focus-target .cell-content,
+html.hfe-focus-active .vue-grid-item.hfe-focus-target .mv-frame,
+html.hfe-focus-active .vue-grid-item.hfe-focus-target .mv-frame > div,
+html.hfe-focus-active .vue-grid-item.hfe-focus-target .mv-frame iframe {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  background: #000 !important;
+}
+
+/* Floating Focus HUD */
+#hfe-focus-hud {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-8px);
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(15, 18, 28, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(10px);
+  color: #f1f5f9;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+#hfe-focus-hud.hfe-hud-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+
+.hfe-hud-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.hfe-hud-meta {
+  color: #94a3b8;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.hfe-hud-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hfe-hud-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  border-radius: 999px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.hfe-hud-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.hfe-hud-btn.hfe-active {
+  background: #0284c7;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.hfe-hud-btn.hfe-exit {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #fca5a5;
+}
+
+.hfe-hud-btn.hfe-exit:hover {
+  background: rgba(239, 68, 68, 0.32);
+}
+
+/* Brief toast for out-of-range keys */
+#hfe-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(8px);
+  z-index: 2147483647;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(15, 18, 28, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f1f5f9;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+#hfe-toast.hfe-toast-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
