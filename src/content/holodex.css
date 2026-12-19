@@ -46,9 +46,15 @@ html.hfe-focus-active .vue-grid-layout .vue-grid-item:not(.hfe-focus-target) {
   z-index: 1 !important;
 }
 
-html.hfe-focus-active header.mv-toolbar {
+html.hfe-focus-active header.mv-toolbar,
+html.hfe-focus-active .sync-bar {
   opacity: 0 !important;
   pointer-events: none !important;
+}
+
+html.hfe-focus-active .multiview,
+html.hfe-focus-active .vue-grid-layout {
+  transform: none !important;
 }
 
 /* Focused cell fills the entire viewport cleanly */

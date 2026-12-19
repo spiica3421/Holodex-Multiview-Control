@@ -1,7 +1,7 @@
 /**
  * Top-frame controller for https://holodex.net/multiview
  * Handles stream cell numbering, keyboard shortcuts (1-9, 0, Esc),
- * fullscreen spotlight CSS toggling, floating HUD, and audio ducking orchestration.
+ * fullscreen spotlight CSS toggling, floating HUD, and idempotent audio ducking.
  */
 (() => {
   const DEFAULT_SETTINGS = {
@@ -14,6 +14,13 @@
     unmuteFocused: true,
   };
 
+  const VIDEO_IFRAME_SELECTOR = [
+    '.mv-frame iframe',
+    'iframe[src*="youtube.com/embed"]',
+    'iframe[src*="youtube-nocookie.com/embed"]',
+    'iframe[src*="player.twitch.tv"]',
+  ].join(', ');
+
   let settings = { ...DEFAULT_SETTINGS };
   let focusedCell = null;
   let enteredFullscreenByFocus = false;
@@ -21,6 +28,8 @@
   let toastTimer = null;
   let refreshDebounceTimer = null;
   let lastPathname = location.pathname;
+  let iframeAudioSignatures = new WeakMap();
+  let lastCellListSignature = '';
 
   function isMultiviewPage() {
     return location.pathname.startsWith('/multiview');
@@ -55,11 +64,30 @@
     return { top, left };
   }
 
+  function isChatIframe(iframe) {
+    if (!iframe) return false;
+    const src = iframe.getAttribute('src') || '';
+    if (src.includes('live_chat') || src.includes('/chat')) return true;
+    return Boolean(iframe.closest('.watch-live-chat, .embedded-chat'));
+  }
+
+  function getCellIframe(cell) {
+    if (!cell) return null;
+    const mvIframe = cell.querySelector('.mv-frame iframe');
+    if (mvIframe && !isChatIframe(mvIframe)) return mvIframe;
+
+    const candidates = cell.querySelectorAll(VIDEO_IFRAME_SELECTOR);
+    for (const iframe of candidates) {
+      if (!isChatIframe(iframe)) return iframe;
+    }
+    return null;
+  }
+
   function getVideoCells() {
     const items = Array.from(document.querySelectorAll('.vue-grid-layout .vue-grid-item'));
     const videoItems = items.filter((item) => {
       if (item.querySelector('.watch-live-chat, .embedded-chat')) return false;
-      return Boolean(item.querySelector('.mv-frame iframe'));
+      return Boolean(getCellIframe(item));
     });
 
     videoItems.sort((a, b) => {
@@ -72,10 +100,6 @@
     });
 
     return videoItems;
-  }
-
-  function getCellIframe(cell) {
-    return cell ? cell.querySelector('.mv-frame iframe') : null;
   }
 
   function postAudioToIframe(iframe, payload) {
@@ -94,30 +118,41 @@
     );
   }
 
-  function applyAudioForCurrentFocus() {
+  function applyAudioForCurrentFocus(force = false) {
+    if (!focusedCell) return;
+
     const cells = getVideoCells();
     for (const cell of cells) {
       const iframe = getCellIframe(cell);
       if (!iframe) continue;
-      if (focusedCell && cell === focusedCell) {
-        postAudioToIframe(iframe, {
-          type: 'SET_FOCUS_AUDIO',
-          role: 'focused',
-          volume: settings.focusedVolume,
-          unmuteFocused: settings.unmuteFocused,
-        });
-      } else if (focusedCell) {
-        postAudioToIframe(iframe, {
-          type: 'SET_FOCUS_AUDIO',
-          role: 'background',
-          volume: settings.duckVolume,
-          unmuteFocused: false,
-        });
+
+      const isFocused = cell === focusedCell;
+      const payload = isFocused
+        ? {
+            type: 'SET_FOCUS_AUDIO',
+            role: 'focused',
+            volume: settings.focusedVolume,
+            unmuteFocused: settings.unmuteFocused,
+          }
+        : {
+            type: 'SET_FOCUS_AUDIO',
+            role: 'background',
+            volume: settings.duckVolume,
+            unmuteFocused: false,
+          };
+
+      const sig = `${payload.role}|${payload.volume}|${payload.unmuteFocused}|${iframe.src}`;
+      if (!force && iframeAudioSignatures.get(iframe) === sig) {
+        continue;
       }
+
+      iframeAudioSignatures.set(iframe, sig);
+      postAudioToIframe(iframe, payload);
     }
   }
 
   function restoreAudioAllCells() {
+    iframeAudioSignatures = new WeakMap();
     const cells = getVideoCells();
     for (const cell of cells) {
       const iframe = getCellIframe(cell);
@@ -322,6 +357,10 @@
       return;
     }
 
+    if (settings.useFullscreen && !document.fullscreenElement) {
+      enterBrowserFullscreen();
+    }
+
     if (focusedCell) {
       focusedCell.classList.remove('hfe-focus-target');
     }
@@ -332,12 +371,7 @@
 
     updateBadges();
     notifyFocusState(true);
-    applyAudioForCurrentFocus();
-
-    if (settings.useFullscreen && !document.fullscreenElement) {
-      enterBrowserFullscreen();
-    }
-
+    applyAudioForCurrentFocus(false);
     showHudTemporary();
   }
 
@@ -377,7 +411,7 @@
 
     updateBadges();
     if (focusedCell) {
-      applyAudioForCurrentFocus();
+      applyAudioForCurrentFocus(true);
       renderHud();
     }
   }
@@ -454,6 +488,13 @@
       return;
     }
 
+    if (message?.type === 'HFE_SYNC_AUDIO') {
+      if (focusedCell) {
+        applyAudioForCurrentFocus(true);
+      }
+      return;
+    }
+
     if (message?.type === 'HFE_GET_STATUS') {
       const cells = isMultiviewPage() ? getVideoCells() : [];
       const focusedIndex = focusedCell ? cells.indexOf(focusedCell) : -1;
@@ -485,6 +526,14 @@
     syncFocusStateToUI();
   });
 
+  function isExtensionNode(node) {
+    if (!(node instanceof Element)) return false;
+    return Boolean(
+      node.closest('#hfe-focus-hud, #hfe-toast, .hfe-cell-badge') ||
+        node.classList.contains('hfe-cell-badge')
+    );
+  }
+
   function scheduleRefresh() {
     clearTimeout(refreshDebounceTimer);
     refreshDebounceTimer = setTimeout(() => {
@@ -497,16 +546,36 @@
 
       if (focusedCell && !focusedCell.isConnected) {
         exitFocusMode({ exitFs: true });
-      } else {
+        return;
+      }
+
+      const cells = getVideoCells();
+      const signature = cells
+        .map((cell, i) => {
+          const iframe = getCellIframe(cell);
+          return `${i}:${iframe ? iframe.src : ''}`;
+        })
+        .join('|');
+
+      if (signature !== lastCellListSignature) {
+        lastCellListSignature = signature;
         updateBadges();
         if (focusedCell) {
-          applyAudioForCurrentFocus();
+          // Only pushes audio to iframes whose state isn't already applied
+          applyAudioForCurrentFocus(false);
+          renderHud();
         }
       }
-    }, 180);
+    }, 250);
   }
 
-  const domObserver = new MutationObserver(scheduleRefresh);
+  const domObserver = new MutationObserver((mutations) => {
+    const hasRelevantMutation = mutations.some((m) => !isExtensionNode(m.target));
+    if (hasRelevantMutation) {
+      scheduleRefresh();
+    }
+  });
+
   if (document.body) {
     domObserver.observe(document.body, { childList: true, subtree: true });
   }

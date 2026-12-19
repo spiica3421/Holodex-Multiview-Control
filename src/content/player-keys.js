@@ -32,6 +32,19 @@
     }
   });
 
+  // Notify top frame once DOM is ready so newly mounted iframes sync if Focus Mode is active
+  if (document.readyState === 'loading') {
+    window.addEventListener(
+      'DOMContentLoaded',
+      () => {
+        chrome.runtime.sendMessage({ type: 'HFE_IFRAME_READY' }).catch(() => {});
+      },
+      { once: true }
+    );
+  } else {
+    chrome.runtime.sendMessage({ type: 'HFE_IFRAME_READY' }).catch(() => {});
+  }
+
   chrome.runtime.onMessage.addListener((message) => {
     if (message?.type === 'HFE_FOCUS_STATE_CHANGED') {
       focusActive = Boolean(message.active);
@@ -65,7 +78,7 @@
         type: 'HFE_IFRAME_KEY',
         key: event.key,
         code: event.code,
-      });
+      }).catch(() => {});
     },
     true
   );

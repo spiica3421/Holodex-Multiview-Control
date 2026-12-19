@@ -1,7 +1,8 @@
 /**
  * Background service worker for Holodex Multiview Focus.
- * Relays keyboard events from embedded YouTube/Twitch iframes to the top
- * Holodex multiview frame, and tracks per-tab focus mode state.
+ * Relays keyboard events and iframe-ready notifications from embedded
+ * YouTube/Twitch iframes to the top Holodex multiview frame, and tracks
+ * per-tab focus mode state.
  */
 
 const tabFocusState = new Map();
@@ -32,6 +33,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === 'HFE_GET_FOCUS_STATE') {
     sendResponse({ active: Boolean(tabFocusState.get(tabId)) });
+    return;
+  }
+
+  if (message?.type === 'HFE_IFRAME_READY') {
+    if (!isHolodexMultiviewUrl(sender.tab?.url)) return;
+    if (tabFocusState.get(tabId)) {
+      chrome.tabs.sendMessage(
+        tabId,
+        { type: 'HFE_SYNC_AUDIO' },
+        { frameId: 0 }
+      ).catch(() => {});
+    }
     return;
   }
 
