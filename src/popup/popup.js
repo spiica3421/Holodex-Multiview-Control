@@ -7,6 +7,9 @@ const DEFAULT_SETTINGS = {
   showHud: true,
   unmuteFocused: true,
   lowerBgQuality: true,
+  adaptiveQuality: true,
+  focusQuality: 'hd1080',
+  gridQuality: 'large',
 };
 
 const els = {
@@ -15,9 +18,13 @@ const els = {
   focusedVolumeVal: document.getElementById('focusedVolumeVal'),
   duckVolume: document.getElementById('duckVolume'),
   duckVolumeVal: document.getElementById('duckVolumeVal'),
+  adaptiveQuality: document.getElementById('adaptiveQuality'),
+  qualitySelectGrid: document.getElementById('quality-select-grid'),
+  focusQuality: document.getElementById('focusQuality'),
+  gridQuality: document.getElementById('gridQuality'),
+  lowerBgQuality: document.getElementById('lowerBgQuality'),
   useFullscreen: document.getElementById('useFullscreen'),
   unmuteFocused: document.getElementById('unmuteFocused'),
-  lowerBgQuality: document.getElementById('lowerBgQuality'),
   showBadges: document.getElementById('showBadges'),
   showHud: document.getElementById('showHud'),
   tabStatus: document.getElementById('tab-status'),
@@ -41,9 +48,13 @@ function renderSettings(settings) {
   els.focusedVolumeVal.textContent = `${settings.focusedVolume}%`;
   els.duckVolume.value = settings.duckVolume;
   els.duckVolumeVal.textContent = `${settings.duckVolume}%`;
+  els.adaptiveQuality.checked = Boolean(settings.adaptiveQuality);
+  els.qualitySelectGrid.classList.toggle('disabled', !settings.adaptiveQuality);
+  els.focusQuality.value = settings.focusQuality || 'hd1080';
+  els.gridQuality.value = settings.gridQuality || 'large';
+  els.lowerBgQuality.checked = Boolean(settings.lowerBgQuality);
   els.useFullscreen.checked = Boolean(settings.useFullscreen);
   els.unmuteFocused.checked = Boolean(settings.unmuteFocused);
-  els.lowerBgQuality.checked = Boolean(settings.lowerBgQuality);
   els.showBadges.checked = Boolean(settings.showBadges);
   els.showHud.checked = Boolean(settings.showHud);
   updatePresetHighlight(settings.duckVolume);
@@ -116,14 +127,27 @@ chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
 });
 
 els.enabled.addEventListener('change', () => saveSetting({ enabled: els.enabled.checked }));
+
+els.adaptiveQuality.addEventListener('change', () => {
+  const checked = els.adaptiveQuality.checked;
+  els.qualitySelectGrid.classList.toggle('disabled', !checked);
+  saveSetting({ adaptiveQuality: checked });
+});
+
+els.focusQuality.addEventListener('change', () =>
+  saveSetting({ focusQuality: els.focusQuality.value })
+);
+els.gridQuality.addEventListener('change', () =>
+  saveSetting({ gridQuality: els.gridQuality.value })
+);
+els.lowerBgQuality.addEventListener('change', () =>
+  saveSetting({ lowerBgQuality: els.lowerBgQuality.checked })
+);
 els.useFullscreen.addEventListener('change', () =>
   saveSetting({ useFullscreen: els.useFullscreen.checked })
 );
 els.unmuteFocused.addEventListener('change', () =>
   saveSetting({ unmuteFocused: els.unmuteFocused.checked })
-);
-els.lowerBgQuality.addEventListener('change', () =>
-  saveSetting({ lowerBgQuality: els.lowerBgQuality.checked })
 );
 els.showBadges.addEventListener('change', () => saveSetting({ showBadges: els.showBadges.checked }));
 els.showHud.addEventListener('change', () => saveSetting({ showHud: els.showHud.checked }));

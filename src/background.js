@@ -38,13 +38,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === 'HFE_IFRAME_READY') {
     if (!isHolodexMultiviewUrl(sender.tab?.url)) return;
-    if (tabFocusState.get(tabId)) {
-      chrome.tabs.sendMessage(
-        tabId,
-        { type: 'HFE_SYNC_AUDIO' },
-        { frameId: 0 }
-      ).catch(() => {});
-    }
+    chrome.tabs.sendMessage(
+      tabId,
+      { type: 'HFE_SYNC_PLAYERS' },
+      { frameId: 0 }
+    ).catch(() => {});
     return;
   }
 

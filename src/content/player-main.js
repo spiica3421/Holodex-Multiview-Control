@@ -1,7 +1,7 @@
 /**
  * Runs in MAIN world inside embedded YouTube and Twitch player iframes.
- * Controls player volume and mute state for Holodex Multiview Focus Mode
- * without polling or fighting YouTube's internal volume curve.
+ * Controls player volume, mute state, and adaptive quality (1080p focused,
+ * 480p grid, 144p-240p background) for Holodex Multiview Focus Mode.
  */
 (() => {
   const HOLODEX_ORIGIN = 'https://holodex.net';
@@ -12,12 +12,26 @@
     return;
   }
 
+  const YOUTUBE_QUALITY_ORDER = [
+    'highres',
+    'hd2160',
+    'hd1440',
+    'hd1080',
+    'hd720',
+    'large',
+    'medium',
+    'small',
+    'tiny',
+  ];
+
   let savedSnapshot = null;
   let activeTarget = null;
   let lastAppliedKey = null;
+  let lastAppliedQualityKey = null;
   let pendingObserver = null;
   let loadedListenerAttached = false;
-  let qualityCapped = false;
+  let ytStateListenerAttached = false;
+  let pendingQualityRetry = false;
 
   // Bounded Twitch startup guard (never loops permanently)
   let twitchEnforceRemaining = 0;
@@ -128,7 +142,7 @@
 
       if (Math.abs(video.volume - activeTarget.volume01) > 0.02) {
         twitchEnforceRemaining -= 1;
-        applyState({
+        applyAudioState({
           volume100: activeTarget.volume100,
           volume01: activeTarget.volume01,
           muted: savedSnapshot ? savedSnapshot.muted : false,
@@ -138,38 +152,99 @@
     });
   }
 
-  function applyYouTubeQualityCap(yt, shouldCap) {
-    if (!yt || typeof yt.setPlaybackQualityRange !== 'function') return;
-    if (shouldCap) {
-      if (qualityCapped) return;
-      try {
-        yt.setPlaybackQualityRange('tiny', 'small');
-        qualityCapped = true;
-      } catch {
-        // Ignore if player doesn't support quality range on this stream
+  function resolveAvailableQuality(levels, targetQuality) {
+    const clean = levels.filter((lvl) => YOUTUBE_QUALITY_ORDER.includes(lvl));
+    if (clean.length === 0) return null;
+
+    if (clean.includes(targetQuality)) return targetQuality;
+
+    const targetIdx = YOUTUBE_QUALITY_ORDER.indexOf(targetQuality);
+    if (targetIdx === -1) return clean[0];
+
+    // Prefer highest available quality that does not exceed targetQuality
+    for (let i = targetIdx; i < YOUTUBE_QUALITY_ORDER.length; i++) {
+      if (clean.includes(YOUTUBE_QUALITY_ORDER[i])) {
+        return YOUTUBE_QUALITY_ORDER[i];
       }
-      return;
     }
 
-    if (!qualityCapped) return;
-    qualityCapped = false;
+    // Otherwise fall back to the lowest available above target
+    return clean[clean.length - 1];
+  }
+
+  function attachYouTubeStateRetry(yt) {
+    if (ytStateListenerAttached || !yt || typeof yt.addEventListener !== 'function') return;
+    ytStateListenerAttached = true;
+
     try {
-      const levels =
-        typeof yt.getAvailableQualityLevels === 'function' ? yt.getAvailableQualityLevels() : [];
-      if (Array.isArray(levels) && levels.length > 0) {
-        const filtered = levels.filter((lvl) => lvl && lvl !== 'auto');
-        if (filtered.length > 0) {
-          yt.setPlaybackQualityRange(filtered[filtered.length - 1], filtered[0]);
-          return;
+      yt.addEventListener('onStateChange', () => {
+        if (!pendingQualityRetry || !activeTarget) return;
+        const levels =
+          typeof yt.getAvailableQualityLevels === 'function'
+            ? yt.getAvailableQualityLevels()
+            : [];
+        if (Array.isArray(levels) && levels.some((lvl) => lvl && lvl !== 'auto')) {
+          pendingQualityRetry = false;
+          applyYouTubeQuality(yt, activeTarget.qualityMode, true);
         }
-      }
-      yt.setPlaybackQualityRange('tiny', 'highres');
+      });
     } catch {
-      // Ignore quality restore failures
+      // Ignore if player rejects listener
     }
   }
 
-  function applyState({ volume100, volume01, muted, unmute, capQuality }) {
+  function applyYouTubeQuality(yt, qualityMode, force = false) {
+    if (!yt || !qualityMode) return;
+    if (!force && qualityMode === lastAppliedQualityKey) return;
+
+    const levels =
+      typeof yt.getAvailableQualityLevels === 'function' ? yt.getAvailableQualityLevels() : [];
+    const hasLevels = Array.isArray(levels) && levels.some((lvl) => lvl && lvl !== 'auto');
+
+    if (!hasLevels) {
+      pendingQualityRetry = true;
+      attachYouTubeStateRetry(yt);
+    } else {
+      pendingQualityRetry = false;
+      lastAppliedQualityKey = qualityMode;
+    }
+
+    try {
+      if (qualityMode === 'auto') {
+        if (hasLevels) {
+          const clean = levels.filter((lvl) => YOUTUBE_QUALITY_ORDER.includes(lvl));
+          if (clean.length > 0 && typeof yt.setPlaybackQualityRange === 'function') {
+            yt.setPlaybackQualityRange(clean[clean.length - 1], clean[0]);
+          }
+        } else if (typeof yt.setPlaybackQualityRange === 'function') {
+          yt.setPlaybackQualityRange('tiny', 'highres');
+        }
+        return;
+      }
+
+      if (qualityMode === 'bg_cap') {
+        if (typeof yt.setPlaybackQualityRange === 'function') {
+          yt.setPlaybackQualityRange('tiny', 'small');
+        }
+        return;
+      }
+
+      // Pinned target quality (e.g. 'hd1080' on focus, 'large' = 480p on grid)
+      const target = hasLevels ? resolveAvailableQuality(levels, qualityMode) : qualityMode;
+      if (!target) return;
+
+      if (typeof yt.setPlaybackQualityRange === 'function') {
+        yt.setPlaybackQualityRange(target, target);
+      }
+      if (typeof yt.setPlaybackQuality === 'function') {
+        yt.setPlaybackQuality(target);
+      }
+    } catch {
+      // Ignore if player doesn't support quality APIs on this stream
+    }
+  }
+
+  function applyAudioState({ volume100, volume01, muted, unmute }) {
     const target100 = clamp100(volume100);
     const target01 = clamp01(volume01);
 
@@ -189,10 +264,6 @@
           }
         } else if (muted === false) {
           safeUnmuteYouTube(yt);
-        }
-
-        if (typeof capQuality === 'boolean') {
-          applyYouTubeQualityCap(yt, capQuality);
         }
         return;
       }
@@ -222,6 +293,21 @@
     if (!activeTarget) return false;
     if (!hasReadyPlayer()) return false;
 
+    const yt = getYouTubePlayer();
+
+    if (activeTarget.role === 'grid') {
+      const key = `grid|${activeTarget.qualityMode}`;
+      if (!force && key === lastAppliedKey) {
+        return true;
+      }
+      lastAppliedKey = key;
+
+      if (yt) {
+        applyYouTubeQuality(yt, activeTarget.qualityMode, force);
+      }
+      return true;
+    }
+
     if (savedSnapshot === null) {
       savedSnapshot = readCurrentState();
     }
@@ -230,7 +316,7 @@
       activeTarget.role === 'focused'
         ? !activeTarget.unmuteFocused && savedSnapshot.muted
         : savedSnapshot.muted;
-    const key = `${activeTarget.role}|${activeTarget.volume100}|${activeTarget.unmuteFocused}|${desiredMuted}|${activeTarget.lowerBgQuality}`;
+    const key = `${activeTarget.role}|${activeTarget.volume100}|${activeTarget.unmuteFocused}|${desiredMuted}|${activeTarget.qualityMode}`;
 
     if (!force && key === lastAppliedKey) {
       return true;
@@ -238,23 +324,25 @@
     lastAppliedKey = key;
 
     if (activeTarget.role === 'focused') {
-      applyState({
+      applyAudioState({
         volume100: activeTarget.volume100,
         volume01: activeTarget.volume01,
         muted: activeTarget.unmuteFocused ? false : savedSnapshot.muted,
         unmute: activeTarget.unmuteFocused,
-        capQuality: false,
       });
     } else {
       twitchEnforceRemaining = 2;
       twitchEnforceDeadline = Date.now() + 1800;
-      applyState({
+      applyAudioState({
         volume100: activeTarget.volume100,
         volume01: activeTarget.volume01,
         muted: savedSnapshot.muted,
         unmute: false,
-        capQuality: activeTarget.lowerBgQuality,
       });
+    }
+
+    if (yt && activeTarget.qualityMode) {
+      applyYouTubeQuality(yt, activeTarget.qualityMode, force);
     }
 
     return true;
@@ -268,13 +356,11 @@
 
     if (!loadedListenerAttached) {
       loadedListenerAttached = true;
-      document.addEventListener(
-        'loadedmetadata',
-        () => {
-          if (activeTarget) applyActiveTarget(true);
-        },
-        true
-      );
+      const retry = () => {
+        if (activeTarget) applyActiveTarget(true);
+      };
+      document.addEventListener('loadedmetadata', retry, true);
+      document.addEventListener('playing', retry, true);
     }
 
     if (!pendingObserver && document.documentElement) {
@@ -323,33 +409,43 @@
         volume01: clamp01(vol100 / 100),
         role: data.role === 'focused' ? 'focused' : 'background',
         unmuteFocused: Boolean(data.unmuteFocused),
-        lowerBgQuality: data.lowerBgQuality !== false,
+        qualityMode: data.qualityMode || (data.role === 'focused' ? 'hd1080' : 'bg_cap'),
       };
 
       ensurePlayerReadyApply();
       return;
     }
 
+    if (data.type === 'SET_GRID_QUALITY') {
+      activeTarget = {
+        role: 'grid',
+        qualityMode: data.qualityMode || 'large',
+      };
+      ensurePlayerReadyApply();
+      return;
+    }
+
     if (data.type === 'RESTORE_AUDIO') {
       const snapshot = savedSnapshot;
-      activeTarget = null;
+      const nextQualityMode = data.qualityMode || 'auto';
       savedSnapshot = null;
       lastAppliedKey = null;
       twitchEnforceRemaining = 0;
-      disconnectPendingObserver();
 
       if (snapshot) {
-        applyState({
+        applyAudioState({
           volume100: snapshot.volume100,
           volume01: snapshot.volume01,
           muted: snapshot.muted,
           unmute: !snapshot.muted,
-          capQuality: false,
         });
-      } else {
-        const yt = getYouTubePlayer();
-        if (yt) applyYouTubeQualityCap(yt, false);
       }
+
+      activeTarget = {
+        role: 'grid',
+        qualityMode: nextQualityMode,
+      };
+      ensurePlayerReadyApply();
     }
   });
 })();

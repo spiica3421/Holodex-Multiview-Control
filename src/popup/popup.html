@@ -53,16 +53,45 @@
 
       <section class="card toggles">
         <label class="toggle-row">
+          <span>Adaptive quality (Focus / Grid)</span>
+          <input type="checkbox" id="adaptiveQuality" />
+        </label>
+        <div class="select-grid" id="quality-select-grid">
+          <label class="select-item">
+            <span class="select-label">Focused</span>
+            <select id="focusQuality">
+              <option value="hd2160">4K (2160p)</option>
+              <option value="hd1440">1440p</option>
+              <option value="hd1080">1080p</option>
+              <option value="hd720">720p</option>
+              <option value="auto">Auto</option>
+            </select>
+          </label>
+          <label class="select-item">
+            <span class="select-label">Grid (Not Focused)</span>
+            <select id="gridQuality">
+              <option value="hd720">720p</option>
+              <option value="large">480p</option>
+              <option value="medium">360p</option>
+              <option value="small">240p</option>
+              <option value="auto">Auto</option>
+            </select>
+          </label>
+        </div>
+        <label class="toggle-row">
+          <span>Lower background quality (anti-buffer)</span>
+          <input type="checkbox" id="lowerBgQuality" />
+        </label>
+      </section>
+
+      <section class="card toggles">
+        <label class="toggle-row">
           <span>Browser fullscreen on focus</span>
           <input type="checkbox" id="useFullscreen" />
         </label>
         <label class="toggle-row">
           <span>Auto-unmute highlighted stream</span>
           <input type="checkbox" id="unmuteFocused" />
-        </label>
-        <label class="toggle-row">
-          <span>Lower background quality (anti-buffer)</span>
-          <input type="checkbox" id="lowerBgQuality" />
         </label>
         <label class="toggle-row">
           <span>Show stream badges (1–9)</span>

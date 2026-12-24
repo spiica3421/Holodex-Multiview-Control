@@ -139,6 +139,45 @@ input[type="range"] {
   cursor: pointer;
 }
 
+.select-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.select-grid.disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.select-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.select-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.select-item select {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 5px 7px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.select-item select option {
+  background: var(--card);
+  color: var(--text);
+}
+
 .stream-pills {
   display: flex;
   flex-wrap: wrap;

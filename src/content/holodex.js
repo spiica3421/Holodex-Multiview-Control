@@ -1,7 +1,8 @@
 /**
  * Top-frame controller for https://holodex.net/multiview
  * Handles stream cell numbering, keyboard shortcuts (1-9, 0, Esc),
- * fullscreen spotlight CSS toggling, floating HUD, and idempotent audio ducking.
+ * fullscreen spotlight CSS toggling, floating HUD, adaptive video quality,
+ * and idempotent audio ducking.
  */
 (() => {
   const DEFAULT_SETTINGS = {
@@ -13,6 +14,9 @@
     showHud: true,
     unmuteFocused: true,
     lowerBgQuality: true,
+    adaptiveQuality: true,
+    focusQuality: 'hd1080',
+    gridQuality: 'large',
   };
 
   const VIDEO_IFRAME_SELECTOR = [
@@ -29,7 +33,7 @@
   let toastTimer = null;
   let refreshDebounceTimer = null;
   let lastPathname = location.pathname;
-  let iframeAudioSignatures = new WeakMap();
+  let iframeStateSignatures = new WeakMap();
   let lastCellListSignature = '';
 
   function isMultiviewPage() {
@@ -103,7 +107,7 @@
     return videoItems;
   }
 
-  function postAudioToIframe(iframe, payload) {
+  function postMessageToIframe(iframe, payload) {
     if (!iframe || !iframe.contentWindow) return;
     let targetOrigin = '*';
     try {
@@ -119,48 +123,75 @@
     );
   }
 
-  function applyAudioForCurrentFocus(force = false) {
-    if (!focusedCell) return;
+  function getGridQualityMode() {
+    if (!settings.enabled || !settings.adaptiveQuality) return 'auto';
+    return settings.gridQuality || 'large';
+  }
 
+  function getFocusQualityMode() {
+    if (!settings.adaptiveQuality) return 'auto';
+    return settings.focusQuality || 'hd1080';
+  }
+
+  function getBackgroundQualityMode() {
+    if (settings.lowerBgQuality) return 'bg_cap';
+    return getGridQualityMode();
+  }
+
+  function applyStateToAllPlayers(force = false) {
+    if (!isMultiviewPage()) return;
     const cells = getVideoCells();
+
     for (const cell of cells) {
       const iframe = getCellIframe(cell);
       if (!iframe) continue;
 
-      const isFocused = cell === focusedCell;
-      const payload = isFocused
-        ? {
-            type: 'SET_FOCUS_AUDIO',
-            role: 'focused',
-            volume: settings.focusedVolume,
-            unmuteFocused: settings.unmuteFocused,
-            lowerBgQuality: false,
-          }
-        : {
-            type: 'SET_FOCUS_AUDIO',
-            role: 'background',
-            volume: settings.duckVolume,
-            unmuteFocused: false,
-            lowerBgQuality: settings.lowerBgQuality,
-          };
+      let payload;
+      if (focusedCell && settings.enabled) {
+        const isFocused = cell === focusedCell;
+        payload = isFocused
+          ? {
+              type: 'SET_FOCUS_AUDIO',
+              role: 'focused',
+              volume: settings.focusedVolume,
+              unmuteFocused: settings.unmuteFocused,
+              qualityMode: getFocusQualityMode(),
+            }
+          : {
+              type: 'SET_FOCUS_AUDIO',
+              role: 'background',
+              volume: settings.duckVolume,
+              unmuteFocused: false,
+              qualityMode: getBackgroundQualityMode(),
+            };
+      } else {
+        payload = {
+          type: 'SET_GRID_QUALITY',
+          qualityMode: getGridQualityMode(),
+        };
+      }
 
-      const sig = `${payload.role}|${payload.volume}|${payload.unmuteFocused}|${payload.lowerBgQuality}|${iframe.src}`;
-      if (!force && iframeAudioSignatures.get(iframe) === sig) {
+      const sig = JSON.stringify([payload, iframe.src]);
+      if (!force && iframeStateSignatures.get(iframe) === sig) {
         continue;
       }
 
-      iframeAudioSignatures.set(iframe, sig);
-      postAudioToIframe(iframe, payload);
+      iframeStateSignatures.set(iframe, sig);
+      postMessageToIframe(iframe, payload);
     }
   }
 
   function restoreAudioAllCells() {
-    iframeAudioSignatures = new WeakMap();
+    iframeStateSignatures = new WeakMap();
+    const gridQualityMode = getGridQualityMode();
     const cells = getVideoCells();
     for (const cell of cells) {
       const iframe = getCellIframe(cell);
       if (iframe) {
-        postAudioToIframe(iframe, { type: 'RESTORE_AUDIO' });
+        postMessageToIframe(iframe, {
+          type: 'RESTORE_AUDIO',
+          qualityMode: gridQualityMode,
+        });
       }
     }
   }
@@ -224,6 +255,19 @@
     return hud;
   }
 
+  function formatQualityLabel(mode) {
+    const labels = {
+      hd2160: '4K',
+      hd1440: '1440p',
+      hd1080: '1080p',
+      hd720: '720p',
+      large: '480p',
+      medium: '360p',
+      auto: 'Auto',
+    };
+    return labels[mode] || 'Auto';
+  }
+
   function renderHud() {
     const hud = document.getElementById('hfe-focus-hud');
     if (!focusedCell || !settings.showHud) {
@@ -245,7 +289,8 @@
 
     const meta = document.createElement('span');
     meta.className = 'hfe-hud-meta';
-    meta.textContent = `Bg ${settings.duckVolume}%`;
+    const qLabel = settings.adaptiveQuality ? ` • ${formatQualityLabel(settings.focusQuality)}` : '';
+    meta.textContent = `Bg ${settings.duckVolume}%${qLabel}`;
     el.appendChild(meta);
 
     const pills = document.createElement('div');
@@ -374,7 +419,7 @@
 
     updateBadges();
     notifyFocusState(true);
-    applyAudioForCurrentFocus(false);
+    applyStateToAllPlayers(false);
     showHudTemporary();
   }
 
@@ -404,6 +449,7 @@
     if (!settings.enabled || !isMultiviewPage()) {
       exitFocusMode({ exitFs: true });
       updateBadges();
+      applyStateToAllPlayers(true);
       return;
     }
 
@@ -413,8 +459,8 @@
     }
 
     updateBadges();
+    applyStateToAllPlayers(true);
     if (focusedCell) {
-      applyAudioForCurrentFocus(true);
       renderHud();
     }
   }
@@ -491,10 +537,8 @@
       return;
     }
 
-    if (message?.type === 'HFE_SYNC_AUDIO') {
-      if (focusedCell) {
-        applyAudioForCurrentFocus(true);
-      }
+    if (message?.type === 'HFE_SYNC_PLAYERS' || message?.type === 'HFE_SYNC_AUDIO') {
+      applyStateToAllPlayers(true);
       return;
     }
 
@@ -563,9 +607,8 @@
       if (signature !== lastCellListSignature) {
         lastCellListSignature = signature;
         updateBadges();
+        applyStateToAllPlayers(false);
         if (focusedCell) {
-          // Only pushes audio to iframes whose state isn't already applied
-          applyAudioForCurrentFocus(false);
           renderHud();
         }
       }
