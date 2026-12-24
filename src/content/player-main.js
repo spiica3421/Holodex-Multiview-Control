@@ -33,10 +33,15 @@
   let pendingObserver = null;
   let startupRetryTimer = null;
   let focusUpgradeTimer = null;
+  let focusRepinTimer = null;
   let focusedSinceAt = 0;
+  let isFocusPinned = false;
+  let pinnedTargetQuality = null;
+  let repinCount = 0;
   let ytStateListenerAttached = false;
+  let ytQualityListenerAttached = false;
   let pendingQualityRetry = false;
-  let lastUserPauseAt = 0;
+  let lastUserInteractionAt = 0;
 
   // Bounded Twitch startup guard (never loops permanently)
   let twitchEnforceRemaining = 0;
@@ -107,7 +112,7 @@
 
     if (wasPlaying) {
       const recoverIfPaused = () => {
-        if (Date.now() - lastUserPauseAt < 1500) return;
+        if (Date.now() - lastUserInteractionAt < 1500) return;
         if (video && video.paused) {
           // Chrome autoplay policy paused playback when unmuting without frame gesture.
           // Re-mute and resume so the stream does not freeze.
@@ -131,7 +136,7 @@
 
     if (wasPlaying) {
       const recoverIfPaused = () => {
-        if (Date.now() - lastUserPauseAt < 1500) return;
+        if (Date.now() - lastUserInteractionAt < 1500) return;
         if (video.paused) {
           video.muted = true;
           video.play().catch(() => {});
@@ -209,6 +214,49 @@
       clearTimeout(focusUpgradeTimer);
       focusUpgradeTimer = null;
     }
+    if (focusRepinTimer) {
+      clearTimeout(focusRepinTimer);
+      focusRepinTimer = null;
+    }
+  }
+
+  function attachYouTubeQualityGuard(yt) {
+    if (ytQualityListenerAttached || !yt || typeof yt.addEventListener !== 'function') return;
+    ytQualityListenerAttached = true;
+
+    try {
+      yt.addEventListener('onPlaybackQualityChange', (newQuality) => {
+        if (!isFocusPinned || !activeTarget || activeTarget.role !== 'focused') return;
+        if (!pinnedTargetQuality || newQuality === pinnedTargetQuality) return;
+
+        // If the user just clicked inside the player (e.g. gear menu), respect their choice
+        if (Date.now() - lastUserInteractionAt < 4000) {
+          isFocusPinned = false;
+          return;
+        }
+
+        if (repinCount >= 5) return;
+
+        if (focusRepinTimer) clearTimeout(focusRepinTimer);
+        focusRepinTimer = setTimeout(() => {
+          focusRepinTimer = null;
+          if (!isFocusPinned || !activeTarget || activeTarget.role !== 'focused') return;
+          const currentYt = getYouTubePlayer();
+          if (!currentYt) return;
+
+          const cur =
+            typeof currentYt.getPlaybackQuality === 'function'
+              ? currentYt.getPlaybackQuality()
+              : null;
+          if (cur !== pinnedTargetQuality) {
+            repinCount += 1;
+            applyYouTubeQuality(currentYt, activeTarget.qualityMode, true, true);
+          }
+        }, 1200);
+      });
+    } catch {
+      // Ignore if player rejects listener
+    }
   }
 
   function applyYouTubeQuality(yt, qualityMode, force = false, pinExact = false) {
@@ -255,7 +303,10 @@
         typeof yt.getPlaybackQuality === 'function' ? yt.getPlaybackQuality() : null;
 
       if (pinExact) {
-        // After dwelling on the focused stream for 5s, force-upgrade to the target resolution
+        // After dwelling on the focused stream for 5s, force-upgrade and keep pinned
+        isFocusPinned = true;
+        pinnedTargetQuality = target;
+        attachYouTubeQualityGuard(yt);
         if (typeof yt.setPlaybackQualityRange === 'function') {
           yt.setPlaybackQualityRange(target, target);
         }
@@ -451,7 +502,7 @@
   window.addEventListener(
     'pointerdown',
     () => {
-      lastUserPauseAt = Date.now();
+      lastUserInteractionAt = Date.now();
     },
     true
   );
@@ -482,9 +533,15 @@
       if (nextRole === 'focused') {
         if (!wasFocused) {
           focusedSinceAt = Date.now();
+          isFocusPinned = false;
+          pinnedTargetQuality = null;
+          repinCount = 0;
         }
       } else {
         focusedSinceAt = 0;
+        isFocusPinned = false;
+        pinnedTargetQuality = null;
+        repinCount = 0;
         clearFocusUpgradeTimer();
       }
 
@@ -502,6 +559,9 @@
 
     if (data.type === 'SET_GRID_QUALITY') {
       focusedSinceAt = 0;
+      isFocusPinned = false;
+      pinnedTargetQuality = null;
+      repinCount = 0;
       clearFocusUpgradeTimer();
       activeTarget = {
         role: 'grid',
@@ -518,6 +578,9 @@
       lastAppliedKey = null;
       lastAppliedQualityKey = null;
       focusedSinceAt = 0;
+      isFocusPinned = false;
+      pinnedTargetQuality = null;
+      repinCount = 0;
       twitchEnforceRemaining = 0;
       clearFocusUpgradeTimer();
 
