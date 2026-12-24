@@ -538,7 +538,7 @@
     }
 
     if (message?.type === 'HFE_SYNC_PLAYERS' || message?.type === 'HFE_SYNC_AUDIO') {
-      applyStateToAllPlayers(true);
+      applyStateToAllPlayers(false);
       return;
     }
 

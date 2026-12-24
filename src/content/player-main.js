@@ -29,9 +29,10 @@
   let lastAppliedKey = null;
   let lastAppliedQualityKey = null;
   let pendingObserver = null;
-  let loadedListenerAttached = false;
+  let startupRetryTimer = null;
   let ytStateListenerAttached = false;
   let pendingQualityRetry = false;
+  let lastUserPauseAt = 0;
 
   // Bounded Twitch startup guard (never loops permanently)
   let twitchEnforceRemaining = 0;
@@ -101,7 +102,8 @@
     yt.unMute();
 
     if (wasPlaying) {
-      setTimeout(() => {
+      const recoverIfPaused = () => {
+        if (Date.now() - lastUserPauseAt < 1500) return;
         if (video && video.paused) {
           // Chrome autoplay policy paused playback when unmuting without frame gesture.
           // Re-mute and resume so the stream does not freeze.
@@ -112,7 +114,9 @@
             video.play().catch(() => {});
           }
         }
-      }, 120);
+      };
+      setTimeout(recoverIfPaused, 120);
+      setTimeout(recoverIfPaused, 450);
     }
   }
 
@@ -122,12 +126,15 @@
     video.muted = false;
 
     if (wasPlaying) {
-      setTimeout(() => {
+      const recoverIfPaused = () => {
+        if (Date.now() - lastUserPauseAt < 1500) return;
         if (video.paused) {
           video.muted = true;
           video.play().catch(() => {});
         }
-      }, 120);
+      };
+      setTimeout(recoverIfPaused, 120);
+      setTimeout(recoverIfPaused, 450);
     }
   }
 
@@ -229,14 +236,21 @@
         return;
       }
 
-      // Pinned target quality (e.g. 'hd1080' on focus, 'large' = 480p on grid)
+      // Target quality with adaptive lower floor so network dips step down instead of stalling
       const target = hasLevels ? resolveAvailableQuality(levels, qualityMode) : qualityMode;
       if (!target) return;
 
+      const currentQuality =
+        typeof yt.getPlaybackQuality === 'function' ? yt.getPlaybackQuality() : null;
+      const floor =
+        qualityMode === 'large' || qualityMode === 'medium' || qualityMode === 'small'
+          ? 'tiny'
+          : 'large';
+
       if (typeof yt.setPlaybackQualityRange === 'function') {
-        yt.setPlaybackQualityRange(target, target);
+        yt.setPlaybackQualityRange(floor, target);
       }
-      if (typeof yt.setPlaybackQuality === 'function') {
+      if (currentQuality !== target && typeof yt.setPlaybackQuality === 'function') {
         yt.setPlaybackQuality(target);
       }
     } catch {
@@ -354,15 +368,6 @@
       return;
     }
 
-    if (!loadedListenerAttached) {
-      loadedListenerAttached = true;
-      const retry = () => {
-        if (activeTarget) applyActiveTarget(true);
-      };
-      document.addEventListener('loadedmetadata', retry, true);
-      document.addEventListener('playing', retry, true);
-    }
-
     if (!pendingObserver && document.documentElement) {
       pendingObserver = new MutationObserver(() => {
         if (!activeTarget) {
@@ -375,6 +380,15 @@
       });
       pendingObserver.observe(document.documentElement, { childList: true, subtree: true });
     }
+
+    if (!startupRetryTimer) {
+      startupRetryTimer = setTimeout(() => {
+        startupRetryTimer = null;
+        if (activeTarget && applyActiveTarget(false)) {
+          disconnectPendingObserver();
+        }
+      }, 600);
+    }
   }
 
   function disconnectPendingObserver() {
@@ -382,7 +396,19 @@
       pendingObserver.disconnect();
       pendingObserver = null;
     }
+    if (startupRetryTimer) {
+      clearTimeout(startupRetryTimer);
+      startupRetryTimer = null;
+    }
   }
+
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      lastUserPauseAt = Date.now();
+    },
+    true
+  );
 
   window.addEventListener('message', (event) => {
     if (event.origin !== HOLODEX_ORIGIN) return;
