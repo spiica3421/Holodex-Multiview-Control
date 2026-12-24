@@ -40,10 +40,26 @@ html.hfe-focus-active body {
   overflow: hidden !important;
 }
 
-/* Keep non-focused cells mounted & playing behind the focused cell */
+/* Keep non-focused cells mounted & playing behind the focused cell at minimal layout size
+   so ABR lowers their bandwidth and entering fullscreen doesn't upscale them */
 html.hfe-focus-active .vue-grid-layout .vue-grid-item:not(.hfe-focus-target) {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 160px !important;
+  height: 90px !important;
+  transform: none !important;
+  transition: none !important;
   pointer-events: none !important;
   z-index: 1 !important;
+}
+
+html.hfe-focus-active .vue-grid-layout .vue-grid-item:not(.hfe-focus-target) .mv-frame,
+html.hfe-focus-active .vue-grid-layout .vue-grid-item:not(.hfe-focus-target) .mv-frame > div,
+html.hfe-focus-active .vue-grid-layout .vue-grid-item:not(.hfe-focus-target) .mv-frame iframe {
+  width: 160px !important;
+  height: 90px !important;
+  transition: none !important;
 }
 
 html.hfe-focus-active header.mv-toolbar,
@@ -72,6 +88,7 @@ html.hfe-focus-active .vue-grid-layout .vue-grid-item.hfe-focus-target {
   margin: 0 !important;
   padding: 0 !important;
   transform: none !important;
+  transition: none !important;
   z-index: 99990 !important;
   background: #000 !important;
 }
@@ -95,6 +112,7 @@ html.hfe-focus-active .vue-grid-item.hfe-focus-target .mv-frame iframe {
   margin: 0 !important;
   padding: 0 !important;
   border-radius: 0 !important;
+  transition: none !important;
   background: #000 !important;
 }
 

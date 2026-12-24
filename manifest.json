@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Holodex Multiview Focus",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Multicam focus mode for holodex.net/multiview: press 1-9 to spotlight a stream fullscreen and automatically duck other streams.",
   "permissions": [
     "storage"

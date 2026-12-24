@@ -17,6 +17,7 @@
   let lastAppliedKey = null;
   let pendingObserver = null;
   let loadedListenerAttached = false;
+  let qualityCapped = false;
 
   // Bounded Twitch startup guard (never loops permanently)
   let twitchEnforceRemaining = 0;
@@ -137,7 +138,38 @@
     });
   }
 
-  function applyState({ volume100, volume01, muted, unmute }) {
+  function applyYouTubeQualityCap(yt, shouldCap) {
+    if (!yt || typeof yt.setPlaybackQualityRange !== 'function') return;
+    if (shouldCap) {
+      if (qualityCapped) return;
+      try {
+        yt.setPlaybackQualityRange('tiny', 'small');
+        qualityCapped = true;
+      } catch {
+        // Ignore if player doesn't support quality range on this stream
+      }
+      return;
+    }
+
+    if (!qualityCapped) return;
+    qualityCapped = false;
+    try {
+      const levels =
+        typeof yt.getAvailableQualityLevels === 'function' ? yt.getAvailableQualityLevels() : [];
+      if (Array.isArray(levels) && levels.length > 0) {
+        const filtered = levels.filter((lvl) => lvl && lvl !== 'auto');
+        if (filtered.length > 0) {
+          yt.setPlaybackQualityRange(filtered[filtered.length - 1], filtered[0]);
+          return;
+        }
+      }
+      yt.setPlaybackQualityRange('tiny', 'highres');
+    } catch {
+      // Ignore quality restore failures
+    }
+  }
+
+  function applyState({ volume100, volume01, muted, unmute, capQuality }) {
     const target100 = clamp100(volume100);
     const target01 = clamp01(volume01);
 
@@ -157,6 +189,10 @@
           }
         } else if (muted === false) {
           safeUnmuteYouTube(yt);
+        }
+
+        if (typeof capQuality === 'boolean') {
+          applyYouTubeQualityCap(yt, capQuality);
         }
         return;
       }
@@ -194,7 +230,7 @@
       activeTarget.role === 'focused'
         ? !activeTarget.unmuteFocused && savedSnapshot.muted
         : savedSnapshot.muted;
-    const key = `${activeTarget.role}|${activeTarget.volume100}|${activeTarget.unmuteFocused}|${desiredMuted}`;
+    const key = `${activeTarget.role}|${activeTarget.volume100}|${activeTarget.unmuteFocused}|${desiredMuted}|${activeTarget.lowerBgQuality}`;
 
     if (!force && key === lastAppliedKey) {
       return true;
@@ -207,6 +243,7 @@
         volume01: activeTarget.volume01,
         muted: activeTarget.unmuteFocused ? false : savedSnapshot.muted,
         unmute: activeTarget.unmuteFocused,
+        capQuality: false,
       });
     } else {
       twitchEnforceRemaining = 2;
@@ -216,6 +253,7 @@
         volume01: activeTarget.volume01,
         muted: savedSnapshot.muted,
         unmute: false,
+        capQuality: activeTarget.lowerBgQuality,
       });
     }
 
@@ -285,6 +323,7 @@
         volume01: clamp01(vol100 / 100),
         role: data.role === 'focused' ? 'focused' : 'background',
         unmuteFocused: Boolean(data.unmuteFocused),
+        lowerBgQuality: data.lowerBgQuality !== false,
       };
 
       ensurePlayerReadyApply();
@@ -305,7 +344,11 @@
           volume01: snapshot.volume01,
           muted: snapshot.muted,
           unmute: !snapshot.muted,
+          capQuality: false,
         });
+      } else {
+        const yt = getYouTubePlayer();
+        if (yt) applyYouTubeQualityCap(yt, false);
       }
     }
   });

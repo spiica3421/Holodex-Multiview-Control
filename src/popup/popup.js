@@ -6,6 +6,7 @@ const DEFAULT_SETTINGS = {
   showBadges: true,
   showHud: true,
   unmuteFocused: true,
+  lowerBgQuality: true,
 };
 
 const els = {
@@ -16,6 +17,7 @@ const els = {
   duckVolumeVal: document.getElementById('duckVolumeVal'),
   useFullscreen: document.getElementById('useFullscreen'),
   unmuteFocused: document.getElementById('unmuteFocused'),
+  lowerBgQuality: document.getElementById('lowerBgQuality'),
   showBadges: document.getElementById('showBadges'),
   showHud: document.getElementById('showHud'),
   tabStatus: document.getElementById('tab-status'),
@@ -41,6 +43,7 @@ function renderSettings(settings) {
   els.duckVolumeVal.textContent = `${settings.duckVolume}%`;
   els.useFullscreen.checked = Boolean(settings.useFullscreen);
   els.unmuteFocused.checked = Boolean(settings.unmuteFocused);
+  els.lowerBgQuality.checked = Boolean(settings.lowerBgQuality);
   els.showBadges.checked = Boolean(settings.showBadges);
   els.showHud.checked = Boolean(settings.showHud);
   updatePresetHighlight(settings.duckVolume);
@@ -118,6 +121,9 @@ els.useFullscreen.addEventListener('change', () =>
 );
 els.unmuteFocused.addEventListener('change', () =>
   saveSetting({ unmuteFocused: els.unmuteFocused.checked })
+);
+els.lowerBgQuality.addEventListener('change', () =>
+  saveSetting({ lowerBgQuality: els.lowerBgQuality.checked })
 );
 els.showBadges.addEventListener('change', () => saveSetting({ showBadges: els.showBadges.checked }));
 els.showHud.addEventListener('change', () => saveSetting({ showHud: els.showHud.checked }));

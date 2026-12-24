@@ -12,6 +12,7 @@
     showBadges: true,
     showHud: true,
     unmuteFocused: true,
+    lowerBgQuality: true,
   };
 
   const VIDEO_IFRAME_SELECTOR = [
@@ -133,15 +134,17 @@
             role: 'focused',
             volume: settings.focusedVolume,
             unmuteFocused: settings.unmuteFocused,
+            lowerBgQuality: false,
           }
         : {
             type: 'SET_FOCUS_AUDIO',
             role: 'background',
             volume: settings.duckVolume,
             unmuteFocused: false,
+            lowerBgQuality: settings.lowerBgQuality,
           };
 
-      const sig = `${payload.role}|${payload.volume}|${payload.unmuteFocused}|${iframe.src}`;
+      const sig = `${payload.role}|${payload.volume}|${payload.unmuteFocused}|${payload.lowerBgQuality}|${iframe.src}`;
       if (!force && iframeAudioSignatures.get(iframe) === sig) {
         continue;
       }
