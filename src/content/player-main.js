@@ -24,12 +24,16 @@
     'tiny',
   ];
 
+  const FOCUS_UPGRADE_DELAY_MS = 5000;
+
   let savedSnapshot = null;
   let activeTarget = null;
   let lastAppliedKey = null;
   let lastAppliedQualityKey = null;
   let pendingObserver = null;
   let startupRetryTimer = null;
+  let focusUpgradeTimer = null;
+  let focusedSinceAt = 0;
   let ytStateListenerAttached = false;
   let pendingQualityRetry = false;
   let lastUserPauseAt = 0;
@@ -200,9 +204,17 @@
     }
   }
 
-  function applyYouTubeQuality(yt, qualityMode, force = false) {
+  function clearFocusUpgradeTimer() {
+    if (focusUpgradeTimer) {
+      clearTimeout(focusUpgradeTimer);
+      focusUpgradeTimer = null;
+    }
+  }
+
+  function applyYouTubeQuality(yt, qualityMode, force = false, pinExact = false) {
     if (!yt || !qualityMode) return;
-    if (!force && qualityMode === lastAppliedQualityKey) return;
+    const cacheKey = `${qualityMode}|${pinExact}`;
+    if (!force && cacheKey === lastAppliedQualityKey) return;
 
     const levels =
       typeof yt.getAvailableQualityLevels === 'function' ? yt.getAvailableQualityLevels() : [];
@@ -213,7 +225,7 @@
       attachYouTubeStateRetry(yt);
     } else {
       pendingQualityRetry = false;
-      lastAppliedQualityKey = qualityMode;
+      lastAppliedQualityKey = cacheKey;
     }
 
     try {
@@ -236,16 +248,28 @@
         return;
       }
 
-      // Target quality with adaptive lower floor so network dips step down instead of stalling
       const target = hasLevels ? resolveAvailableQuality(levels, qualityMode) : qualityMode;
       if (!target) return;
 
       const currentQuality =
         typeof yt.getPlaybackQuality === 'function' ? yt.getPlaybackQuality() : null;
+
+      if (pinExact) {
+        // After dwelling on the focused stream for 5s, force-upgrade to the target resolution
+        if (typeof yt.setPlaybackQualityRange === 'function') {
+          yt.setPlaybackQualityRange(target, target);
+        }
+        if (currentQuality !== target && typeof yt.setPlaybackQuality === 'function') {
+          yt.setPlaybackQuality(target);
+        }
+        return;
+      }
+
+      // Immediate unlock (before 5s dwell completes): allow ABR to climb without a hard flush
       const floor =
         qualityMode === 'large' || qualityMode === 'medium' || qualityMode === 'small'
           ? 'tiny'
-          : 'large';
+          : 'small';
 
       if (typeof yt.setPlaybackQualityRange === 'function') {
         yt.setPlaybackQualityRange(floor, target);
@@ -356,7 +380,29 @@
     }
 
     if (yt && activeTarget.qualityMode) {
-      applyYouTubeQuality(yt, activeTarget.qualityMode, force);
+      if (activeTarget.role === 'focused' && activeTarget.qualityMode !== 'auto') {
+        const elapsed = focusedSinceAt ? Date.now() - focusedSinceAt : 0;
+        const remaining = Math.max(0, FOCUS_UPGRADE_DELAY_MS - elapsed);
+
+        // First unlock from any 240p background cap immediately
+        applyYouTubeQuality(yt, activeTarget.qualityMode, force, remaining === 0);
+
+        if (remaining > 0) {
+          clearFocusUpgradeTimer();
+          const expectedQuality = activeTarget.qualityMode;
+          focusUpgradeTimer = setTimeout(() => {
+            focusUpgradeTimer = null;
+            if (!activeTarget || activeTarget.role !== 'focused') return;
+            const currentYt = getYouTubePlayer();
+            if (currentYt && activeTarget.qualityMode === expectedQuality) {
+              applyYouTubeQuality(currentYt, expectedQuality, true, true);
+            }
+          }, remaining);
+        }
+      } else {
+        clearFocusUpgradeTimer();
+        applyYouTubeQuality(yt, activeTarget.qualityMode, force, false);
+      }
     }
 
     return true;
@@ -429,13 +475,25 @@
         savedSnapshot = readCurrentState();
       }
 
+      const wasFocused = activeTarget && activeTarget.role === 'focused';
       const vol100 = clamp100(Number(data.volume));
+      const nextRole = data.role === 'focused' ? 'focused' : 'background';
+
+      if (nextRole === 'focused') {
+        if (!wasFocused) {
+          focusedSinceAt = Date.now();
+        }
+      } else {
+        focusedSinceAt = 0;
+        clearFocusUpgradeTimer();
+      }
+
       activeTarget = {
         volume100: vol100,
         volume01: clamp01(vol100 / 100),
-        role: data.role === 'focused' ? 'focused' : 'background',
+        role: nextRole,
         unmuteFocused: Boolean(data.unmuteFocused),
-        qualityMode: data.qualityMode || (data.role === 'focused' ? 'hd1080' : 'bg_cap'),
+        qualityMode: data.qualityMode || (nextRole === 'focused' ? 'hd1080' : 'bg_cap'),
       };
 
       ensurePlayerReadyApply();
@@ -443,6 +501,8 @@
     }
 
     if (data.type === 'SET_GRID_QUALITY') {
+      focusedSinceAt = 0;
+      clearFocusUpgradeTimer();
       activeTarget = {
         role: 'grid',
         qualityMode: data.qualityMode || 'large',
@@ -456,7 +516,10 @@
       const nextQualityMode = data.qualityMode || 'auto';
       savedSnapshot = null;
       lastAppliedKey = null;
+      lastAppliedQualityKey = null;
+      focusedSinceAt = 0;
       twitchEnforceRemaining = 0;
+      clearFocusUpgradeTimer();
 
       if (snapshot) {
         applyAudioState({
