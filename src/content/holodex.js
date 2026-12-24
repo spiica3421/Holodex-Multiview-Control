@@ -107,8 +107,20 @@
     return videoItems;
   }
 
+  function isIframeStillAboutBlank(iframe) {
+    try {
+      // Cross-origin iframes (youtube.com, player.twitch.tv) throw SecurityError when reading location.href.
+      // If reading it succeeds, the iframe is still at about:blank (holodex.net origin) and not ready yet.
+      return Boolean(iframe.contentWindow && iframe.contentWindow.location.href === 'about:blank');
+    } catch {
+      return false;
+    }
+  }
+
   function postMessageToIframe(iframe, payload) {
-    if (!iframe || !iframe.contentWindow) return;
+    if (!iframe || !iframe.contentWindow) return false;
+    if (isIframeStillAboutBlank(iframe)) return false;
+
     let targetOrigin = '*';
     try {
       if (iframe.src && iframe.src.startsWith('http')) {
@@ -117,10 +129,16 @@
     } catch {
       targetOrigin = '*';
     }
-    iframe.contentWindow.postMessage(
-      JSON.stringify({ __hfe: true, ...payload }),
-      targetOrigin
-    );
+
+    try {
+      iframe.contentWindow.postMessage(
+        JSON.stringify({ __hfe: true, ...payload }),
+        targetOrigin
+      );
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   function getGridQualityMode() {
@@ -176,8 +194,17 @@
         continue;
       }
 
-      iframeStateSignatures.set(iframe, sig);
-      postMessageToIframe(iframe, payload);
+      if (postMessageToIframe(iframe, payload)) {
+        iframeStateSignatures.set(iframe, sig);
+      } else {
+        iframe.addEventListener(
+          'load',
+          () => {
+            applyStateToAllPlayers(false);
+          },
+          { once: true }
+        );
+      }
     }
   }
 
