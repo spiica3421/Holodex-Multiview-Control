@@ -294,6 +294,8 @@
       hd720: '720p',
       large: '480p',
       medium: '360p',
+      small: '240p',
+      tiny: '144p',
       auto: 'Auto',
     };
     return labels[mode] || 'Auto';
@@ -601,6 +603,25 @@
 
     if (message?.type === 'HFE_FOCUS_INDEX') {
       focusCellByIndex(Number(message.index));
+      return;
+    }
+
+    if (message?.type === 'HFE_SET_ALL_QUALITY') {
+      const mode = message.qualityMode || 'auto';
+      const cells = isMultiviewPage() ? getVideoCells() : [];
+      let sent = 0;
+      for (const cell of cells) {
+        const iframe = getCellIframe(cell);
+        if (iframe && postMessageToIframe(iframe, { type: 'SET_QUALITY_NOW', qualityMode: mode })) {
+          sent += 1;
+        }
+      }
+      showToast(
+        sent > 0
+          ? `Set ${sent} stream${sent === 1 ? '' : 's'} → ${formatQualityLabel(mode)}`
+          : 'No active video streams'
+      );
+      sendResponse({ count: sent, qualityMode: mode });
       return;
     }
 

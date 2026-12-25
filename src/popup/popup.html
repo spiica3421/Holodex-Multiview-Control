@@ -74,9 +74,22 @@
               <option value="large">480p</option>
               <option value="medium">360p</option>
               <option value="small">240p</option>
+              <option value="tiny">144p</option>
               <option value="auto">Auto</option>
             </select>
           </label>
+        </div>
+        <div class="set-all-row">
+          <span class="select-label">Set all streams now</span>
+          <div class="presets presets-wrap" id="set-all-quality-btns">
+            <button type="button" class="preset-btn" data-all-quality="tiny">144p</button>
+            <button type="button" class="preset-btn" data-all-quality="small">240p</button>
+            <button type="button" class="preset-btn" data-all-quality="medium">360p</button>
+            <button type="button" class="preset-btn" data-all-quality="large">480p</button>
+            <button type="button" class="preset-btn" data-all-quality="hd720">720p</button>
+            <button type="button" class="preset-btn" data-all-quality="hd1080">1080p</button>
+            <button type="button" class="preset-btn" data-all-quality="auto">Auto</button>
+          </div>
         </div>
         <label class="toggle-row">
           <span>Lower background quality (anti-buffer)</span>

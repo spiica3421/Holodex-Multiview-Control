@@ -33,7 +33,8 @@ const els = {
   quickSwitchCard: document.getElementById('quick-switch-card'),
   streamPills: document.getElementById('stream-pills'),
   exitFocusBtn: document.getElementById('exit-focus-btn'),
-  presetBtns: Array.from(document.querySelectorAll('.preset-btn')),
+  presetBtns: Array.from(document.querySelectorAll('.preset-btn[data-duck]')),
+  allQualityBtns: Array.from(document.querySelectorAll('.preset-btn[data-all-quality]')),
 };
 
 let activeTabId = null;
@@ -178,6 +179,31 @@ for (const btn of els.presetBtns) {
     els.duckVolumeVal.textContent = `${val}%`;
     updatePresetHighlight(val);
     saveSetting({ duckVolume: val });
+  });
+}
+
+for (const btn of els.allQualityBtns) {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.allQuality;
+    for (const b of els.allQualityBtns) {
+      b.classList.toggle('active', b === btn);
+    }
+    if (typeof activeTabId !== 'number') {
+      els.tabStatus.textContent = 'Open holodex.net/multiview to use';
+      return;
+    }
+    chrome.tabs.sendMessage(
+      activeTabId,
+      { type: 'HFE_SET_ALL_QUALITY', qualityMode: mode },
+      (res) => {
+        if (chrome.runtime.lastError || !res) {
+          els.tabStatus.textContent = 'Reload Holodex tab if newly installed';
+          return;
+        }
+        const label = btn.textContent;
+        els.tabStatus.textContent = `Set ${res.count} stream${res.count === 1 ? '' : 's'} to ${label}`;
+      }
+    );
   });
 }
 

@@ -98,6 +98,21 @@ input[type="range"] {
   gap: 6px;
 }
 
+.presets-wrap {
+  flex-wrap: wrap;
+}
+
+.presets-wrap .preset-btn {
+  flex: 1 0 22%;
+}
+
+.set-all-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
 .preset-btn {
   flex: 1;
   background: rgba(255, 255, 255, 0.06);

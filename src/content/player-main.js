@@ -492,10 +492,9 @@
       }
 
       // Immediate unlock (before 5s dwell completes): allow ABR to climb without a hard flush
-      const floor =
-        qualityMode === 'large' || qualityMode === 'medium' || qualityMode === 'small'
-          ? 'tiny'
-          : 'small';
+      const floor = ['tiny', 'small', 'medium', 'large'].includes(qualityMode)
+        ? 'tiny'
+        : 'small';
 
       if (typeof yt.setPlaybackQualityRange === 'function') {
         yt.setPlaybackQualityRange(floor, target);
@@ -728,6 +727,28 @@
 
     if (data.type === 'SYNC_TO_LIVE') {
       jumpToLiveEdge(true);
+      return;
+    }
+
+    if (data.type === 'SET_QUALITY_NOW') {
+      const mode = data.qualityMode || 'auto';
+      focusedSinceAt = 0;
+      isFocusPinned = false;
+      pinnedTargetQuality = null;
+      repinCount = 0;
+      clearFocusUpgradeTimer();
+      lastAppliedQualityKey = null;
+
+      const yt = getYouTubePlayer();
+      if (yt) {
+        applyYouTubeQuality(yt, mode, true, false);
+      }
+
+      if (activeTarget) {
+        activeTarget.qualityMode = mode;
+      } else {
+        activeTarget = { role: 'grid', qualityMode: mode };
+      }
       return;
     }
 
