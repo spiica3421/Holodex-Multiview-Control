@@ -69,8 +69,13 @@ html.hfe-focus-active .sync-bar {
 }
 
 html.hfe-focus-active .multiview,
-html.hfe-focus-active .vue-grid-layout {
+html.hfe-focus-active .vue-grid-layout,
+html.hfe-focus-active .vue-grid-layout > span {
+  position: static !important;
   transform: none !important;
+  filter: none !important;
+  contain: none !important;
+  z-index: auto !important;
 }
 
 /* Focused cell fills the entire viewport cleanly */
@@ -89,6 +94,8 @@ html.hfe-focus-active .vue-grid-layout .vue-grid-item.hfe-focus-target {
   padding: 0 !important;
   transform: none !important;
   transition: none !important;
+  filter: none !important;
+  contain: none !important;
   z-index: 99990 !important;
   background: #000 !important;
 }
@@ -103,16 +110,41 @@ html.hfe-focus-active .vue-grid-item.hfe-focus-target .v-overlay {
 html.hfe-focus-active .vue-grid-item.hfe-focus-target .mv-cell,
 html.hfe-focus-active .vue-grid-item.hfe-focus-target .cell-content,
 html.hfe-focus-active .vue-grid-item.hfe-focus-target .mv-frame,
-html.hfe-focus-active .vue-grid-item.hfe-focus-target .mv-frame > div,
-html.hfe-focus-active .vue-grid-item.hfe-focus-target .mv-frame iframe {
+html.hfe-focus-active .vue-grid-item.hfe-focus-target .mv-frame > div {
+  position: relative !important;
+  display: block !important;
   width: 100% !important;
   height: 100% !important;
   max-width: none !important;
   max-height: none !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  aspect-ratio: auto !important;
   margin: 0 !important;
   padding: 0 !important;
   border-radius: 0 !important;
+  transform: none !important;
   transition: none !important;
+  background: #000 !important;
+}
+
+html.hfe-focus-active .vue-grid-item.hfe-focus-target .mv-frame iframe {
+  position: fixed !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  transition: none !important;
+  z-index: 99991 !important;
   background: #000 !important;
 }
 

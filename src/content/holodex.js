@@ -17,6 +17,7 @@
     adaptiveQuality: true,
     focusQuality: 'hd1080',
     gridQuality: 'large',
+    autoSyncLive: true,
   };
 
   const VIDEO_IFRAME_SELECTOR = [
@@ -174,6 +175,7 @@
               volume: settings.focusedVolume,
               unmuteFocused: settings.unmuteFocused,
               qualityMode: getFocusQualityMode(),
+              autoSyncLive: settings.autoSyncLive,
             }
           : {
               type: 'SET_FOCUS_AUDIO',
@@ -181,11 +183,13 @@
               volume: settings.duckVolume,
               unmuteFocused: false,
               qualityMode: getBackgroundQualityMode(),
+              autoSyncLive: settings.autoSyncLive,
             };
       } else {
         payload = {
           type: 'SET_GRID_QUALITY',
           qualityMode: getGridQualityMode(),
+          autoSyncLive: settings.autoSyncLive,
         };
       }
 
@@ -338,6 +342,18 @@
     }
     el.appendChild(pills);
 
+    const liveBtn = document.createElement('button');
+    liveBtn.type = 'button';
+    liveBtn.className = 'hfe-hud-btn';
+    liveBtn.textContent = 'Go Live';
+    liveBtn.title = 'Jump focused stream to the newest live edge';
+    liveBtn.addEventListener('click', (e) => {
+      e.currentTarget.blur();
+      const iframe = getCellIframe(focusedCell);
+      if (iframe) postMessageToIframe(iframe, { type: 'SYNC_TO_LIVE' });
+    });
+    el.appendChild(liveBtn);
+
     if (!document.fullscreenElement) {
       const fsBtn = document.createElement('button');
       fsBtn.type = 'button';
@@ -436,9 +452,10 @@
       enterBrowserFullscreen();
     }
 
-    if (focusedCell) {
-      focusedCell.classList.remove('hfe-focus-target');
-    }
+    // Clear any stale focus classes before applying the new target
+    document.querySelectorAll('.hfe-focus-target').forEach((el) => {
+      el.classList.remove('hfe-focus-target');
+    });
 
     focusedCell = targetCell;
     focusedCell.classList.add('hfe-focus-target');
@@ -451,9 +468,11 @@
   }
 
   function exitFocusMode({ exitFs = true } = {}) {
+    document.querySelectorAll('.hfe-focus-target').forEach((el) => {
+      el.classList.remove('hfe-focus-target');
+    });
     if (!focusedCell) return;
 
-    focusedCell.classList.remove('hfe-focus-target');
     focusedCell = null;
     document.documentElement.classList.remove('hfe-focus-active');
 

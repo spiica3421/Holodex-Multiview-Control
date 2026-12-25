@@ -10,6 +10,7 @@ const DEFAULT_SETTINGS = {
   adaptiveQuality: true,
   focusQuality: 'hd1080',
   gridQuality: 'large',
+  autoSyncLive: true,
 };
 
 const els = {
@@ -25,6 +26,7 @@ const els = {
   lowerBgQuality: document.getElementById('lowerBgQuality'),
   useFullscreen: document.getElementById('useFullscreen'),
   unmuteFocused: document.getElementById('unmuteFocused'),
+  autoSyncLive: document.getElementById('autoSyncLive'),
   showBadges: document.getElementById('showBadges'),
   showHud: document.getElementById('showHud'),
   tabStatus: document.getElementById('tab-status'),
@@ -55,6 +57,7 @@ function renderSettings(settings) {
   els.lowerBgQuality.checked = Boolean(settings.lowerBgQuality);
   els.useFullscreen.checked = Boolean(settings.useFullscreen);
   els.unmuteFocused.checked = Boolean(settings.unmuteFocused);
+  els.autoSyncLive.checked = Boolean(settings.autoSyncLive);
   els.showBadges.checked = Boolean(settings.showBadges);
   els.showHud.checked = Boolean(settings.showHud);
   updatePresetHighlight(settings.duckVolume);
@@ -148,6 +151,9 @@ els.useFullscreen.addEventListener('change', () =>
 );
 els.unmuteFocused.addEventListener('change', () =>
   saveSetting({ unmuteFocused: els.unmuteFocused.checked })
+);
+els.autoSyncLive.addEventListener('change', () =>
+  saveSetting({ autoSyncLive: els.autoSyncLive.checked })
 );
 els.showBadges.addEventListener('change', () => saveSetting({ showBadges: els.showBadges.checked }));
 els.showHud.addEventListener('change', () => saveSetting({ showHud: els.showHud.checked }));
