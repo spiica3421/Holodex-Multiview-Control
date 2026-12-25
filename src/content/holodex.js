@@ -17,7 +17,7 @@
     adaptiveQuality: true,
     focusQuality: 'hd1080',
     gridQuality: 'large',
-    autoSyncLive: true,
+    autoSyncLive: false,
   };
 
   const VIDEO_IFRAME_SELECTOR = [

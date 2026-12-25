@@ -10,7 +10,7 @@ const DEFAULT_SETTINGS = {
   adaptiveQuality: true,
   focusQuality: 'hd1080',
   gridQuality: 'large',
-  autoSyncLive: true,
+  autoSyncLive: false,
 };
 
 const els = {

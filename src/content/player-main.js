@@ -25,10 +25,10 @@
   ];
 
   const FOCUS_UPGRADE_DELAY_MS = 5000;
-  const LIVE_SYNC_BEHIND_SEC = 8;
-  const LIVE_SYNC_COOLDOWN_MS = 10000;
-  const LIVE_SYNC_BUFFER_DELAY_MS = 3000;
-  const LIVE_SYNC_POLL_MS = 2500;
+  const LIVE_SYNC_BEHIND_SEC = 30;
+  const LIVE_SYNC_COOLDOWN_MS = 30000;
+  const LIVE_SYNC_PAUSE_DELAY_MS = 4000;
+  const LIVE_SYNC_POLL_MS = 4000;
 
   let savedSnapshot = null;
   let activeTarget = null;
@@ -49,8 +49,8 @@
   let pendingQualityRetry = false;
   let lastUserInteractionAt = 0;
 
-  // Auto-sync to live edge state
-  let autoSyncLive = true;
+  // Auto-sync to live edge state (opt-in default false to avoid interrupting buffering)
+  let autoSyncLive = false;
   let liveSyncTimer = null;
   let lastLiveSyncAt = 0;
   let stalledSinceAt = 0;
@@ -223,11 +223,19 @@
     const now = Date.now();
     if (!force && now - lastLiveSyncAt < LIVE_SYNC_COOLDOWN_MS) return false;
 
+    const playerState =
+      yt && typeof yt.getPlayerState === 'function' ? yt.getPlayerState() : null;
+    // Never seek while actively buffering — seeking wipes the in-flight buffer
+    if (!force && (playerState === 3 || (video && video.readyState < 3 && !video.paused))) {
+      return false;
+    }
+
     const edge = getLiveEdgeSeconds(yt, video);
     const current = getCurrentPlaybackTime(yt, video);
     const behind = edge !== null && current !== null ? edge - current : 0;
+    const isPaused = playerState === 2 || Boolean(video && video.paused);
 
-    if (!force && behind < LIVE_SYNC_BEHIND_SEC && (!video || !video.paused)) {
+    if (!force && behind < LIVE_SYNC_BEHIND_SEC && !isPaused) {
       return false;
     }
 
@@ -235,17 +243,20 @@
     stalledSinceAt = 0;
     userPaused = false;
 
+    // Seek slightly inside the live edge so we never land past the newest ready segment
+    const safeEdge = edge !== null ? Math.max(0, edge - 2) : null;
+
     try {
       if (yt) {
-        if (edge !== null && typeof yt.seekTo === 'function') {
-          yt.seekTo(edge, true);
+        if (safeEdge !== null && (force || behind >= LIVE_SYNC_BEHIND_SEC) && typeof yt.seekTo === 'function') {
+          yt.seekTo(safeEdge, true);
         }
-        if (typeof yt.playVideo === 'function') {
+        if (isPaused && typeof yt.playVideo === 'function') {
           yt.playVideo();
         }
       } else if (video) {
-        if (edge !== null && behind > LIVE_SYNC_BEHIND_SEC) {
-          video.currentTime = edge;
+        if (safeEdge !== null && (force || behind >= LIVE_SYNC_BEHIND_SEC)) {
+          video.currentTime = safeEdge;
         }
         if (video.paused) {
           video.play().catch(() => {});
@@ -263,7 +274,7 @@
     liveWatchVideo = video;
 
     video.addEventListener('pause', () => {
-      if (Date.now() - lastUserInteractionAt < 1500) {
+      if (Date.now() - lastUserInteractionAt < 2000) {
         userPaused = true;
       }
     });
@@ -271,24 +282,15 @@
     video.addEventListener('play', () => {
       userPaused = false;
     });
-
-    video.addEventListener('waiting', () => {
-      if (!stalledSinceAt) stalledSinceAt = Date.now();
-    });
-
-    video.addEventListener('playing', () => {
-      const wasStalledMs = stalledSinceAt ? Date.now() - stalledSinceAt : 0;
-      stalledSinceAt = 0;
-      if (autoSyncLive && !userPaused && wasStalledMs >= LIVE_SYNC_BUFFER_DELAY_MS) {
-        jumpToLiveEdge(false);
-      }
-    });
   }
 
   function startLiveSyncMonitor() {
     if (liveSyncTimer) return;
     liveSyncTimer = setInterval(() => {
       if (!autoSyncLive) return;
+      // Only recover the currently focused stream; never seek background streams
+      if (!activeTarget || activeTarget.role !== 'focused') return;
+
       const yt = getYouTubePlayer();
       const video = getVideoElements()[0];
       if (!yt && !video) return;
@@ -299,22 +301,13 @@
       const now = Date.now();
       const playerState =
         yt && typeof yt.getPlayerState === 'function' ? yt.getPlayerState() : null;
-      const isBuffering = playerState === 3 || (video && video.readyState < 3 && !video.paused);
       const isUnexpectedPause =
         (playerState === 2 || (video && video.paused)) &&
-        now - lastUserInteractionAt > 3500;
-
-      if (isBuffering) {
-        if (!stalledSinceAt) stalledSinceAt = now;
-        if (now - stalledSinceAt >= LIVE_SYNC_BUFFER_DELAY_MS) {
-          jumpToLiveEdge(false);
-        }
-        return;
-      }
+        now - lastUserInteractionAt > 4000;
 
       if (isUnexpectedPause) {
         if (!stalledSinceAt) stalledSinceAt = now;
-        if (now - stalledSinceAt >= 2000) {
+        if (now - stalledSinceAt >= LIVE_SYNC_PAUSE_DELAY_MS) {
           jumpToLiveEdge(false);
         }
         return;
@@ -412,7 +405,7 @@
           return;
         }
 
-        if (repinCount >= 5) return;
+        if (repinCount >= 2) return;
 
         if (focusRepinTimer) clearTimeout(focusRepinTimer);
         focusRepinTimer = setTimeout(() => {
@@ -420,6 +413,11 @@
           if (!isFocusPinned || !activeTarget || activeTarget.role !== 'focused') return;
           const currentYt = getYouTubePlayer();
           if (!currentYt) return;
+
+          // Don't fight ABR while the stream is actively buffering
+          const state =
+            typeof currentYt.getPlayerState === 'function' ? currentYt.getPlayerState() : null;
+          if (state !== 1) return;
 
           const cur =
             typeof currentYt.getPlaybackQuality === 'function'
@@ -429,7 +427,7 @@
             repinCount += 1;
             applyYouTubeQuality(currentYt, activeTarget.qualityMode, true, true);
           }
-        }, 1200);
+        }, 2500);
       });
     } catch {
       // Ignore if player rejects listener
