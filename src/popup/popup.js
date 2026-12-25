@@ -32,6 +32,7 @@ const els = {
   tabStatus: document.getElementById('tab-status'),
   quickSwitchCard: document.getElementById('quick-switch-card'),
   streamPills: document.getElementById('stream-pills'),
+  playAllBtn: document.getElementById('play-all-btn'),
   exitFocusBtn: document.getElementById('exit-focus-btn'),
   presetBtns: Array.from(document.querySelectorAll('.preset-btn[data-duck]')),
   allQualityBtns: Array.from(document.querySelectorAll('.preset-btn[data-all-quality]')),
@@ -206,6 +207,17 @@ for (const btn of els.allQualityBtns) {
     );
   });
 }
+
+els.playAllBtn.addEventListener('click', () => {
+  if (typeof activeTabId !== 'number') return;
+  chrome.tabs.sendMessage(activeTabId, { type: 'HFE_PLAY_ALL' }, (res) => {
+    if (chrome.runtime.lastError || !res) {
+      els.tabStatus.textContent = 'Reload Holodex tab if newly installed';
+      return;
+    }
+    els.tabStatus.textContent = `Playing ${res.count} stream${res.count === 1 ? '' : 's'}`;
+  });
+});
 
 els.exitFocusBtn.addEventListener('click', () => {
   if (typeof activeTabId !== 'number') return;

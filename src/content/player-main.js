@@ -738,6 +738,28 @@
       return;
     }
 
+    if (data.type === 'PLAY_NOW') {
+      userPaused = false;
+      stalledSinceAt = 0;
+      const yt = getYouTubePlayer();
+      if (yt && typeof yt.playVideo === 'function') {
+        try {
+          yt.playVideo();
+        } catch {
+          // Ignore player errors
+        }
+      }
+      for (const video of getVideoElements()) {
+        if (video.paused) {
+          video.play().catch(() => {
+            video.muted = true;
+            video.play().catch(() => {});
+          });
+        }
+      }
+      return;
+    }
+
     if (data.type === 'SYNC_TO_LIVE') {
       jumpToLiveEdge(true);
       return;

@@ -606,6 +606,24 @@
       return;
     }
 
+    if (message?.type === 'HFE_PLAY_ALL') {
+      const cells = isMultiviewPage() ? getVideoCells() : [];
+      let sent = 0;
+      for (const cell of cells) {
+        const iframe = getCellIframe(cell);
+        if (iframe && postMessageToIframe(iframe, { type: 'PLAY_NOW' })) {
+          sent += 1;
+        }
+      }
+      showToast(
+        sent > 0
+          ? `Playing ${sent} stream${sent === 1 ? '' : 's'}`
+          : 'No active video streams'
+      );
+      sendResponse({ count: sent });
+      return;
+    }
+
     if (message?.type === 'HFE_SET_ALL_QUALITY') {
       const mode = message.qualityMode || 'auto';
       const cells = isMultiviewPage() ? getVideoCells() : [];
