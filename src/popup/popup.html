@@ -25,6 +25,11 @@
           <button type="button" class="link-btn" id="exit-focus-btn" hidden>Exit Focus</button>
         </div>
         <div class="stream-pills" id="stream-pills"></div>
+        <div class="action-bar">
+          <button type="button" class="action-btn" id="play-all-btn">Play All</button>
+          <button type="button" class="action-btn" id="pause-all-btn">Pause All</button>
+          <button type="button" class="action-btn action-btn-accent" id="sync-live-btn">Go Live</button>
+        </div>
       </section>
 
       <section class="card">
@@ -74,9 +79,22 @@
               <option value="large">480p</option>
               <option value="medium">360p</option>
               <option value="small">240p</option>
+              <option value="tiny">144p</option>
               <option value="auto">Auto</option>
             </select>
           </label>
+        </div>
+        <div class="set-all-row">
+          <span class="select-label">Set all streams now</span>
+          <div class="presets presets-wrap" id="set-all-quality-btns">
+            <button type="button" class="preset-btn" data-all-quality="tiny">144p</button>
+            <button type="button" class="preset-btn" data-all-quality="small">240p</button>
+            <button type="button" class="preset-btn" data-all-quality="medium">360p</button>
+            <button type="button" class="preset-btn" data-all-quality="large">480p</button>
+            <button type="button" class="preset-btn" data-all-quality="hd720">720p</button>
+            <button type="button" class="preset-btn" data-all-quality="hd1080">1080p</button>
+            <button type="button" class="preset-btn" data-all-quality="auto">Auto</button>
+          </div>
         </div>
         <label class="toggle-row">
           <span>Lower background quality (anti-buffer)</span>
@@ -93,6 +111,19 @@
           <span>Auto-unmute highlighted stream</span>
           <input type="checkbox" id="unmuteFocused" />
         </label>
+        <label class="toggle-row">
+          <span>Auto-sync to live when behind / after buffer</span>
+          <input type="checkbox" id="autoSyncLive" />
+        </label>
+        <div class="inline-select-row" id="live-sync-threshold-row">
+          <span class="select-label">Sync threshold</span>
+          <select id="liveSyncThresholdSec">
+            <option value="5">5s behind</option>
+            <option value="10">10s behind</option>
+            <option value="15">15s behind</option>
+            <option value="30">30s behind</option>
+          </select>
+        </div>
         <label class="toggle-row">
           <span>Show stream badges (1–9)</span>
           <input type="checkbox" id="showBadges" />

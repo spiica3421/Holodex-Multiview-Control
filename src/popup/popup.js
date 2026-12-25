@@ -10,6 +10,8 @@ const DEFAULT_SETTINGS = {
   adaptiveQuality: true,
   focusQuality: 'hd1080',
   gridQuality: 'large',
+  autoSyncLive: true,
+  liveSyncThresholdSec: 10,
 };
 
 const els = {
@@ -25,13 +27,20 @@ const els = {
   lowerBgQuality: document.getElementById('lowerBgQuality'),
   useFullscreen: document.getElementById('useFullscreen'),
   unmuteFocused: document.getElementById('unmuteFocused'),
+  autoSyncLive: document.getElementById('autoSyncLive'),
+  liveSyncThresholdRow: document.getElementById('live-sync-threshold-row'),
+  liveSyncThresholdSec: document.getElementById('liveSyncThresholdSec'),
   showBadges: document.getElementById('showBadges'),
   showHud: document.getElementById('showHud'),
   tabStatus: document.getElementById('tab-status'),
   quickSwitchCard: document.getElementById('quick-switch-card'),
   streamPills: document.getElementById('stream-pills'),
+  playAllBtn: document.getElementById('play-all-btn'),
+  pauseAllBtn: document.getElementById('pause-all-btn'),
+  syncLiveBtn: document.getElementById('sync-live-btn'),
   exitFocusBtn: document.getElementById('exit-focus-btn'),
-  presetBtns: Array.from(document.querySelectorAll('.preset-btn')),
+  presetBtns: Array.from(document.querySelectorAll('.preset-btn[data-duck]')),
+  allQualityBtns: Array.from(document.querySelectorAll('.preset-btn[data-all-quality]')),
 };
 
 let activeTabId = null;
@@ -55,6 +64,9 @@ function renderSettings(settings) {
   els.lowerBgQuality.checked = Boolean(settings.lowerBgQuality);
   els.useFullscreen.checked = Boolean(settings.useFullscreen);
   els.unmuteFocused.checked = Boolean(settings.unmuteFocused);
+  els.autoSyncLive.checked = Boolean(settings.autoSyncLive);
+  els.liveSyncThresholdRow.classList.toggle('disabled', !settings.autoSyncLive);
+  els.liveSyncThresholdSec.value = String(settings.liveSyncThresholdSec || 10);
   els.showBadges.checked = Boolean(settings.showBadges);
   els.showHud.checked = Boolean(settings.showHud);
   updatePresetHighlight(settings.duckVolume);
@@ -149,6 +161,14 @@ els.useFullscreen.addEventListener('change', () =>
 els.unmuteFocused.addEventListener('change', () =>
   saveSetting({ unmuteFocused: els.unmuteFocused.checked })
 );
+els.autoSyncLive.addEventListener('change', () => {
+  const checked = els.autoSyncLive.checked;
+  els.liveSyncThresholdRow.classList.toggle('disabled', !checked);
+  saveSetting({ autoSyncLive: checked });
+});
+els.liveSyncThresholdSec.addEventListener('change', () =>
+  saveSetting({ liveSyncThresholdSec: Number(els.liveSyncThresholdSec.value) })
+);
 els.showBadges.addEventListener('change', () => saveSetting({ showBadges: els.showBadges.checked }));
 els.showHud.addEventListener('change', () => saveSetting({ showHud: els.showHud.checked }));
 
@@ -174,6 +194,63 @@ for (const btn of els.presetBtns) {
     saveSetting({ duckVolume: val });
   });
 }
+
+for (const btn of els.allQualityBtns) {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.allQuality;
+    for (const b of els.allQualityBtns) {
+      b.classList.toggle('active', b === btn);
+    }
+    if (typeof activeTabId !== 'number') {
+      els.tabStatus.textContent = 'Open holodex.net/multiview to use';
+      return;
+    }
+    chrome.tabs.sendMessage(
+      activeTabId,
+      { type: 'HFE_SET_ALL_QUALITY', qualityMode: mode },
+      (res) => {
+        if (chrome.runtime.lastError || !res) {
+          els.tabStatus.textContent = 'Reload Holodex tab if newly installed';
+          return;
+        }
+        els.tabStatus.textContent = `Set ${res.count} stream${res.count === 1 ? '' : 's'} to ${btn.textContent}`;
+      }
+    );
+  });
+}
+
+els.playAllBtn.addEventListener('click', () => {
+  if (typeof activeTabId !== 'number') return;
+  chrome.tabs.sendMessage(activeTabId, { type: 'HFE_PLAY_ALL' }, (res) => {
+    if (chrome.runtime.lastError || !res) {
+      els.tabStatus.textContent = 'Reload Holodex tab if newly installed';
+      return;
+    }
+    els.tabStatus.textContent = `Playing ${res.count} stream${res.count === 1 ? '' : 's'}`;
+  });
+});
+
+els.pauseAllBtn.addEventListener('click', () => {
+  if (typeof activeTabId !== 'number') return;
+  chrome.tabs.sendMessage(activeTabId, { type: 'HFE_PAUSE_ALL' }, (res) => {
+    if (chrome.runtime.lastError || !res) {
+      els.tabStatus.textContent = 'Reload Holodex tab if newly installed';
+      return;
+    }
+    els.tabStatus.textContent = `Paused ${res.count} stream${res.count === 1 ? '' : 's'}`;
+  });
+});
+
+els.syncLiveBtn.addEventListener('click', () => {
+  if (typeof activeTabId !== 'number') return;
+  chrome.tabs.sendMessage(activeTabId, { type: 'HFE_SYNC_ALL_LIVE' }, (res) => {
+    if (chrome.runtime.lastError || !res) {
+      els.tabStatus.textContent = 'Reload Holodex tab if newly installed';
+      return;
+    }
+    els.tabStatus.textContent = `Synced ${res.count} stream${res.count === 1 ? '' : 's'} to live`;
+  });
+});
 
 els.exitFocusBtn.addEventListener('click', () => {
   if (typeof activeTabId !== 'number') return;

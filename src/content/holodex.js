@@ -17,6 +17,8 @@
     adaptiveQuality: true,
     focusQuality: 'hd1080',
     gridQuality: 'large',
+    autoSyncLive: true,
+    liveSyncThresholdSec: 10,
   };
 
   const VIDEO_IFRAME_SELECTOR = [
@@ -174,6 +176,8 @@
               volume: settings.focusedVolume,
               unmuteFocused: settings.unmuteFocused,
               qualityMode: getFocusQualityMode(),
+              autoSyncLive: settings.autoSyncLive,
+              liveSyncThresholdSec: Number(settings.liveSyncThresholdSec) || 10,
             }
           : {
               type: 'SET_FOCUS_AUDIO',
@@ -181,11 +185,15 @@
               volume: settings.duckVolume,
               unmuteFocused: false,
               qualityMode: getBackgroundQualityMode(),
+              autoSyncLive: settings.autoSyncLive,
+              liveSyncThresholdSec: Number(settings.liveSyncThresholdSec) || 10,
             };
       } else {
         payload = {
           type: 'SET_GRID_QUALITY',
           qualityMode: getGridQualityMode(),
+          autoSyncLive: settings.autoSyncLive,
+          liveSyncThresholdSec: Number(settings.liveSyncThresholdSec) || 10,
         };
       }
 
@@ -290,6 +298,8 @@
       hd720: '720p',
       large: '480p',
       medium: '360p',
+      small: '240p',
+      tiny: '144p',
       auto: 'Auto',
     };
     return labels[mode] || 'Auto';
@@ -337,6 +347,18 @@
       pills.appendChild(btn);
     }
     el.appendChild(pills);
+
+    const liveBtn = document.createElement('button');
+    liveBtn.type = 'button';
+    liveBtn.className = 'hfe-hud-btn';
+    liveBtn.textContent = 'Go Live';
+    liveBtn.title = 'Jump focused stream to the newest live edge';
+    liveBtn.addEventListener('click', (e) => {
+      e.currentTarget.blur();
+      const iframe = getCellIframe(focusedCell);
+      if (iframe) postMessageToIframe(iframe, { type: 'SYNC_TO_LIVE' });
+    });
+    el.appendChild(liveBtn);
 
     if (!document.fullscreenElement) {
       const fsBtn = document.createElement('button');
@@ -582,6 +604,75 @@
 
     if (message?.type === 'HFE_FOCUS_INDEX') {
       focusCellByIndex(Number(message.index));
+      return;
+    }
+
+    if (message?.type === 'HFE_PLAY_ALL') {
+      const cells = isMultiviewPage() ? getVideoCells() : [];
+      let sent = 0;
+      for (const cell of cells) {
+        const iframe = getCellIframe(cell);
+        if (iframe && postMessageToIframe(iframe, { type: 'PLAY_NOW' })) {
+          sent += 1;
+        }
+      }
+      showToast(
+        sent > 0 ? `Playing ${sent} stream${sent === 1 ? '' : 's'}` : 'No active video streams'
+      );
+      sendResponse({ count: sent });
+      return;
+    }
+
+    if (message?.type === 'HFE_PAUSE_ALL') {
+      const cells = isMultiviewPage() ? getVideoCells() : [];
+      let sent = 0;
+      for (const cell of cells) {
+        const iframe = getCellIframe(cell);
+        if (iframe && postMessageToIframe(iframe, { type: 'PAUSE_NOW' })) {
+          sent += 1;
+        }
+      }
+      showToast(
+        sent > 0 ? `Paused ${sent} stream${sent === 1 ? '' : 's'}` : 'No active video streams'
+      );
+      sendResponse({ count: sent });
+      return;
+    }
+
+    if (message?.type === 'HFE_SYNC_ALL_LIVE') {
+      const cells = isMultiviewPage() ? getVideoCells() : [];
+      let sent = 0;
+      for (const cell of cells) {
+        const iframe = getCellIframe(cell);
+        if (iframe && postMessageToIframe(iframe, { type: 'SYNC_TO_LIVE' })) {
+          sent += 1;
+        }
+      }
+      showToast(
+        sent > 0
+          ? `Synced ${sent} stream${sent === 1 ? '' : 's'} to live`
+          : 'No active video streams'
+      );
+      sendResponse({ count: sent });
+      return;
+    }
+
+    if (message?.type === 'HFE_SET_ALL_QUALITY') {
+      const mode = message.qualityMode || 'auto';
+      const cells = isMultiviewPage() ? getVideoCells() : [];
+      let sent = 0;
+      for (const cell of cells) {
+        const iframe = getCellIframe(cell);
+        if (iframe && postMessageToIframe(iframe, { type: 'SET_QUALITY_NOW', qualityMode: mode })) {
+          sent += 1;
+        }
+      }
+      showToast(
+        sent > 0
+          ? `Set ${sent} stream${sent === 1 ? '' : 's'} → ${formatQualityLabel(mode)}`
+          : 'No active video streams'
+      );
+      sendResponse({ count: sent, qualityMode: mode });
       return;
     }
 

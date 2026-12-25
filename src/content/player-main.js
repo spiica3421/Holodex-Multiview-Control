@@ -25,6 +25,9 @@
   ];
 
   const FOCUS_UPGRADE_DELAY_MS = 5000;
+  const LIVE_SYNC_COOLDOWN_MS = 20000;
+  const LIVE_SYNC_POLL_MS = 4000;
+  const LIVE_SYNC_BUFFER_TRIGGER_MS = 2000;
 
   let savedSnapshot = null;
   let activeTarget = null;
@@ -42,6 +45,15 @@
   let ytQualityListenerAttached = false;
   let pendingQualityRetry = false;
   let lastUserInteractionAt = 0;
+
+  // Auto-sync to live edge state
+  let autoSyncLive = true;
+  let liveSyncThresholdSec = 10;
+  let liveSyncTimer = null;
+  let lastLiveSyncAt = 0;
+  let bufferingSinceAt = 0;
+  let userPaused = false;
+  const observedLiveVideos = new WeakSet();
 
   // Bounded Twitch startup guard (never loops permanently)
   let twitchEnforceRemaining = 0;
@@ -259,6 +271,144 @@
     }
   }
 
+  function isLiveStream(yt, video) {
+    if (yt && typeof yt.getVideoData === 'function') {
+      try {
+        const data = yt.getVideoData();
+        if (data && typeof data.isLive === 'boolean') return data.isLive;
+      } catch {
+        // Fallback below
+      }
+    }
+    if (video && video.duration === Infinity) return true;
+    return false;
+  }
+
+  function getLiveEdgeSeconds(yt, video) {
+    if (yt && typeof yt.getDuration === 'function') {
+      const dur = yt.getDuration();
+      if (typeof dur === 'number' && Number.isFinite(dur) && dur > 10) {
+        return dur;
+      }
+    }
+    if (video && video.seekable && video.seekable.length > 0) {
+      const edge = video.seekable.end(video.seekable.length - 1);
+      if (Number.isFinite(edge) && edge > 10) return edge;
+    }
+    return null;
+  }
+
+  function getCurrentPlaybackTime(yt, video) {
+    if (yt && typeof yt.getCurrentTime === 'function') {
+      const t = yt.getCurrentTime();
+      if (typeof t === 'number' && Number.isFinite(t)) return t;
+    }
+    if (video && Number.isFinite(video.currentTime)) return video.currentTime;
+    return null;
+  }
+
+  function jumpToLiveEdge(force = false, minBehindSec = null) {
+    const yt = getYouTubePlayer();
+    const video = getVideoElements()[0];
+    if (!yt && !video) return false;
+    if (!isLiveStream(yt, video)) return false;
+
+    const now = Date.now();
+    if (!force && now - lastLiveSyncAt < LIVE_SYNC_COOLDOWN_MS) return false;
+
+    const playerState =
+      yt && typeof yt.getPlayerState === 'function' ? yt.getPlayerState() : null;
+    // Never seek while actively buffering — wait until playing resumes
+    if (!force && (playerState === 3 || (video && video.readyState < 3 && !video.paused))) {
+      return false;
+    }
+
+    const edge = getLiveEdgeSeconds(yt, video);
+    const current = getCurrentPlaybackTime(yt, video);
+    if (edge === null || current === null) return false;
+
+    const behind = edge - current;
+    if (behind < 0 || behind > 43200) return false;
+
+    const threshold = minBehindSec !== null ? minBehindSec : liveSyncThresholdSec;
+    if (!force && behind <= threshold) return false;
+
+    const safeEdge = Math.max(0, edge - 2);
+    lastLiveSyncAt = now;
+    bufferingSinceAt = 0;
+
+    try {
+      if (yt) {
+        if (typeof yt.seekTo === 'function') {
+          yt.seekTo(safeEdge, true);
+        }
+        if (force && typeof yt.playVideo === 'function') {
+          userPaused = false;
+          yt.playVideo();
+        }
+      } else if (video) {
+        video.currentTime = safeEdge;
+        if (force && video.paused) {
+          userPaused = false;
+          video.play().catch(() => {});
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function attachLiveSyncVideoListeners(video) {
+    if (!video || observedLiveVideos.has(video)) return;
+    observedLiveVideos.add(video);
+
+    video.addEventListener('pause', () => {
+      if (Date.now() - lastUserInteractionAt < 2000) {
+        userPaused = true;
+      }
+    });
+
+    video.addEventListener('play', () => {
+      userPaused = false;
+    });
+
+    video.addEventListener('waiting', () => {
+      if (!bufferingSinceAt) bufferingSinceAt = Date.now();
+    });
+
+    video.addEventListener('playing', () => {
+      const bufferedMs = bufferingSinceAt ? Date.now() - bufferingSinceAt : 0;
+      bufferingSinceAt = 0;
+      if (!autoSyncLive || userPaused) return;
+      if (bufferedMs >= LIVE_SYNC_BUFFER_TRIGGER_MS) {
+        // After recovering from a real buffer stall, snap back if >min(threshold, 8s) behind
+        const afterBufferThreshold = Math.min(liveSyncThresholdSec, 8);
+        jumpToLiveEdge(false, afterBufferThreshold);
+      }
+    });
+  }
+
+  function startLiveSyncMonitor() {
+    if (liveSyncTimer) return;
+    liveSyncTimer = setInterval(() => {
+      if (!autoSyncLive) return;
+      const yt = getYouTubePlayer();
+      const video = getVideoElements()[0];
+      if (!yt && !video) return;
+      if (video) attachLiveSyncVideoListeners(video);
+      if (!isLiveStream(yt, video) || userPaused) return;
+
+      const playerState =
+        yt && typeof yt.getPlayerState === 'function' ? yt.getPlayerState() : null;
+      // Only check when smoothly playing (never interrupt active buffering)
+      const isPlaying = playerState === 1 || (playerState === null && video && !video.paused && video.readyState >= 3);
+      if (!isPlaying) return;
+
+      jumpToLiveEdge(false, liveSyncThresholdSec);
+    }, LIVE_SYNC_POLL_MS);
+  }
+
   function applyYouTubeQuality(yt, qualityMode, force = false, pinExact = false) {
     if (!yt || !qualityMode) return;
     const cacheKey = `${qualityMode}|${pinExact}`;
@@ -317,10 +467,9 @@
       }
 
       // Immediate unlock (before 5s dwell completes): allow ABR to climb without a hard flush
-      const floor =
-        qualityMode === 'large' || qualityMode === 'medium' || qualityMode === 'small'
-          ? 'tiny'
-          : 'small';
+      const floor = ['tiny', 'small', 'medium', 'large'].includes(qualityMode)
+        ? 'tiny'
+        : 'small';
 
       if (typeof yt.setPlaybackQualityRange === 'function') {
         yt.setPlaybackQualityRange(floor, target);
@@ -521,7 +670,90 @@
 
     if (!data || data.__hfe !== true) return;
 
+    if (data.type === 'SET_AUTO_SYNC_LIVE') {
+      autoSyncLive = Boolean(data.enabled);
+      if (typeof data.thresholdSec === 'number' && data.thresholdSec >= 5) {
+        liveSyncThresholdSec = data.thresholdSec;
+      }
+      if (autoSyncLive) startLiveSyncMonitor();
+      return;
+    }
+
+    if (data.type === 'SYNC_TO_LIVE') {
+      jumpToLiveEdge(true, 0);
+      return;
+    }
+
+    if (data.type === 'PLAY_NOW') {
+      userPaused = false;
+      bufferingSinceAt = 0;
+      const yt = getYouTubePlayer();
+      if (yt && typeof yt.playVideo === 'function') {
+        try {
+          yt.playVideo();
+        } catch {
+          // Ignore player errors
+        }
+      }
+      for (const video of getVideoElements()) {
+        if (video.paused) {
+          video.play().catch(() => {
+            video.muted = true;
+            video.play().catch(() => {});
+          });
+        }
+      }
+      return;
+    }
+
+    if (data.type === 'PAUSE_NOW') {
+      userPaused = true;
+      bufferingSinceAt = 0;
+      const yt = getYouTubePlayer();
+      if (yt && typeof yt.pauseVideo === 'function') {
+        try {
+          yt.pauseVideo();
+        } catch {
+          // Ignore player errors
+        }
+      }
+      for (const video of getVideoElements()) {
+        if (!video.paused) {
+          video.pause();
+        }
+      }
+      return;
+    }
+
+    if (data.type === 'SET_QUALITY_NOW') {
+      const mode = data.qualityMode || 'auto';
+      focusedSinceAt = 0;
+      isFocusPinned = false;
+      pinnedTargetQuality = null;
+      repinCount = 0;
+      clearFocusUpgradeTimer();
+      lastAppliedQualityKey = null;
+
+      const yt = getYouTubePlayer();
+      if (yt) {
+        applyYouTubeQuality(yt, mode, true, false);
+      }
+
+      if (activeTarget) {
+        activeTarget.qualityMode = mode;
+      } else {
+        activeTarget = { role: 'grid', qualityMode: mode };
+      }
+      return;
+    }
+
     if (data.type === 'SET_FOCUS_AUDIO') {
+      if (typeof data.autoSyncLive === 'boolean') {
+        autoSyncLive = data.autoSyncLive;
+      }
+      if (typeof data.liveSyncThresholdSec === 'number' && data.liveSyncThresholdSec >= 5) {
+        liveSyncThresholdSec = data.liveSyncThresholdSec;
+      }
       if (savedSnapshot === null && hasReadyPlayer()) {
         savedSnapshot = readCurrentState();
       }
@@ -554,10 +786,17 @@
       };
 
       ensurePlayerReadyApply();
+      if (autoSyncLive) startLiveSyncMonitor();
       return;
     }
 
     if (data.type === 'SET_GRID_QUALITY') {
+      if (typeof data.autoSyncLive === 'boolean') {
+        autoSyncLive = data.autoSyncLive;
+      }
+      if (typeof data.liveSyncThresholdSec === 'number' && data.liveSyncThresholdSec >= 5) {
+        liveSyncThresholdSec = data.liveSyncThresholdSec;
+      }
       focusedSinceAt = 0;
       isFocusPinned = false;
       pinnedTargetQuality = null;
@@ -568,6 +807,7 @@
         qualityMode: data.qualityMode || 'large',
       };
       ensurePlayerReadyApply();
+      if (autoSyncLive) startLiveSyncMonitor();
       return;
     }
 

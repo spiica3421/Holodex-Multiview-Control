@@ -98,6 +98,80 @@ input[type="range"] {
   gap: 6px;
 }
 
+.presets-wrap {
+  flex-wrap: wrap;
+}
+
+.presets-wrap .preset-btn {
+  flex: 1 0 22%;
+}
+
+.set-all-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.action-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.action-btn {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 5px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.action-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.action-btn-accent {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--accent);
+}
+
+.action-btn-accent:hover {
+  background: rgba(56, 189, 248, 0.28);
+}
+
+.inline-select-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inline-select-row.disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.inline-select-row select {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 4px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.inline-select-row select option {
+  background: var(--card);
+  color: var(--text);
+}
+
 .preset-btn {
   flex: 1;
   background: rgba(255, 255, 255, 0.06);
