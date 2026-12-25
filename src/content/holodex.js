@@ -17,7 +17,6 @@
     adaptiveQuality: true,
     focusQuality: 'hd1080',
     gridQuality: 'large',
-    autoSyncLive: true,
   };
 
   const VIDEO_IFRAME_SELECTOR = [
@@ -175,7 +174,6 @@
               volume: settings.focusedVolume,
               unmuteFocused: settings.unmuteFocused,
               qualityMode: getFocusQualityMode(),
-              autoSyncLive: settings.autoSyncLive,
             }
           : {
               type: 'SET_FOCUS_AUDIO',
@@ -183,13 +181,11 @@
               volume: settings.duckVolume,
               unmuteFocused: false,
               qualityMode: getBackgroundQualityMode(),
-              autoSyncLive: settings.autoSyncLive,
             };
       } else {
         payload = {
           type: 'SET_GRID_QUALITY',
           qualityMode: getGridQualityMode(),
-          autoSyncLive: settings.autoSyncLive,
         };
       }
 
@@ -294,8 +290,6 @@
       hd720: '720p',
       large: '480p',
       medium: '360p',
-      small: '240p',
-      tiny: '144p',
       auto: 'Auto',
     };
     return labels[mode] || 'Auto';
@@ -343,18 +337,6 @@
       pills.appendChild(btn);
     }
     el.appendChild(pills);
-
-    const liveBtn = document.createElement('button');
-    liveBtn.type = 'button';
-    liveBtn.className = 'hfe-hud-btn';
-    liveBtn.textContent = 'Go Live';
-    liveBtn.title = 'Jump focused stream to the newest live edge';
-    liveBtn.addEventListener('click', (e) => {
-      e.currentTarget.blur();
-      const iframe = getCellIframe(focusedCell);
-      if (iframe) postMessageToIframe(iframe, { type: 'SYNC_TO_LIVE' });
-    });
-    el.appendChild(liveBtn);
 
     if (!document.fullscreenElement) {
       const fsBtn = document.createElement('button');
@@ -454,10 +436,9 @@
       enterBrowserFullscreen();
     }
 
-    // Clear any stale focus classes before applying the new target
-    document.querySelectorAll('.hfe-focus-target').forEach((el) => {
-      el.classList.remove('hfe-focus-target');
-    });
+    if (focusedCell) {
+      focusedCell.classList.remove('hfe-focus-target');
+    }
 
     focusedCell = targetCell;
     focusedCell.classList.add('hfe-focus-target');
@@ -470,11 +451,9 @@
   }
 
   function exitFocusMode({ exitFs = true } = {}) {
-    document.querySelectorAll('.hfe-focus-target').forEach((el) => {
-      el.classList.remove('hfe-focus-target');
-    });
     if (!focusedCell) return;
 
+    focusedCell.classList.remove('hfe-focus-target');
     focusedCell = null;
     document.documentElement.classList.remove('hfe-focus-active');
 
@@ -603,43 +582,6 @@
 
     if (message?.type === 'HFE_FOCUS_INDEX') {
       focusCellByIndex(Number(message.index));
-      return;
-    }
-
-    if (message?.type === 'HFE_PLAY_ALL') {
-      const cells = isMultiviewPage() ? getVideoCells() : [];
-      let sent = 0;
-      for (const cell of cells) {
-        const iframe = getCellIframe(cell);
-        if (iframe && postMessageToIframe(iframe, { type: 'PLAY_NOW' })) {
-          sent += 1;
-        }
-      }
-      showToast(
-        sent > 0
-          ? `Playing ${sent} stream${sent === 1 ? '' : 's'}`
-          : 'No active video streams'
-      );
-      sendResponse({ count: sent });
-      return;
-    }
-
-    if (message?.type === 'HFE_SET_ALL_QUALITY') {
-      const mode = message.qualityMode || 'auto';
-      const cells = isMultiviewPage() ? getVideoCells() : [];
-      let sent = 0;
-      for (const cell of cells) {
-        const iframe = getCellIframe(cell);
-        if (iframe && postMessageToIframe(iframe, { type: 'SET_QUALITY_NOW', qualityMode: mode })) {
-          sent += 1;
-        }
-      }
-      showToast(
-        sent > 0
-          ? `Set ${sent} stream${sent === 1 ? '' : 's'} → ${formatQualityLabel(mode)}`
-          : 'No active video streams'
-      );
-      sendResponse({ count: sent, qualityMode: mode });
       return;
     }
 
