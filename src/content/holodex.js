@@ -18,6 +18,7 @@
     focusQuality: 'hd1080',
     gridQuality: 'large',
     autoSyncLive: true,
+    autoResumeLive: true,
     liveSyncThresholdSec: 15,
   };
 
@@ -186,6 +187,7 @@
               unmuteFocused: settings.unmuteFocused,
               qualityMode: getFocusQualityMode(),
               autoSyncLive: settings.autoSyncLive,
+              autoResumeLive: settings.autoResumeLive,
               liveSyncThresholdSec: Number(settings.liveSyncThresholdSec) || 15,
               clearManualOverride: !manualAllQualityOverride,
             }
@@ -196,6 +198,7 @@
               unmuteFocused: false,
               qualityMode: getBackgroundQualityMode(),
               autoSyncLive: settings.autoSyncLive,
+              autoResumeLive: settings.autoResumeLive,
               liveSyncThresholdSec: Number(settings.liveSyncThresholdSec) || 15,
             };
       } else {
@@ -203,6 +206,7 @@
           type: 'SET_GRID_QUALITY',
           qualityMode: getGridQualityMode(),
           autoSyncLive: settings.autoSyncLive,
+          autoResumeLive: settings.autoResumeLive,
           liveSyncThresholdSec: Number(settings.liveSyncThresholdSec) || 15,
           clearManualOverride: !manualAllQualityOverride,
         };

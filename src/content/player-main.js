@@ -32,6 +32,10 @@
   const LIVE_SYNC_COOLDOWN_MS = 45000;
   const LIVE_SYNC_POLL_MS = 6000;
   const LIVE_SYNC_BUFFER_TRIGGER_MS = 3000;
+  const RESUME_POLL_MS = 3000;
+  const RESUME_MIN_PAUSED_MS = 2000;
+  const RESUME_COOLDOWN_MS = 8000;
+  const RESUME_MAX_CONSECUTIVE = 3;
 
   let savedSnapshot = null;
   let activeTarget = null;
@@ -52,6 +56,15 @@
   let ytQualityListenerAttached = false;
   let pendingQualityRetry = false;
   let lastUserInteractionAt = 0;
+
+  // Auto-resume unexpectedly paused live streams (YouTube & Twitch — never seeks/touches quality)
+  let autoResumeLive = true;
+  let resumeMonitorTimer = null;
+  let unexpectedPausedSinceAt = 0;
+  let lastResumeAttemptAt = 0;
+  let resumeAttempts = 0;
+  let lastPauseKeyAt = 0;
+  const observedResumeVideos = new WeakSet();
 
   // Auto-sync to live edge state (YouTube live streams only)
   let autoSyncLive = true;
@@ -396,7 +409,7 @@
       if (typeof yt.seekTo === 'function') {
         yt.seekTo(safeEdge, true);
       }
-      if (force && typeof yt.playVideo === 'function') {
+      if (typeof yt.playVideo === 'function' && (!userPaused || force)) {
         userPaused = false;
         yt.playVideo();
       }
@@ -404,6 +417,120 @@
     } catch {
       return false;
     }
+  }
+
+  function isLikelyUserPause() {
+    const now = Date.now();
+    return now - lastUserInteractionAt < 1500 || now - lastPauseKeyAt < 1500;
+  }
+
+  function isAnyLiveStream(yt, video) {
+    if (IS_TWITCH) {
+      return Boolean(video && (video.duration === Infinity || !Number.isFinite(video.duration)));
+    }
+    return isYouTubeLiveStream(yt);
+  }
+
+  function resumeStoppedStream(yt, video) {
+    const now = Date.now();
+    if (now - lastResumeAttemptAt < RESUME_COOLDOWN_MS) return;
+    if (resumeAttempts >= RESUME_MAX_CONSECUTIVE) return;
+
+    lastResumeAttemptAt = now;
+    resumeAttempts += 1;
+
+    try {
+      if (yt && typeof yt.playVideo === 'function') {
+        const state = typeof yt.getPlayerState === 'function' ? yt.getPlayerState() : null;
+        if (state === 0) return; // Ended stream
+        yt.playVideo();
+        return;
+      }
+
+      if (video && video.paused && !video.ended) {
+        video.play().catch(() => {
+          // If browser blocks unmuted autoplay, retry muted so the video doesn't stay frozen
+          video.muted = true;
+          video.play().catch(() => {});
+        });
+      }
+    } catch {
+      // Ignore player errors
+    }
+  }
+
+  function attachResumeVideoListeners(video) {
+    if (!video || observedResumeVideos.has(video)) return;
+    observedResumeVideos.add(video);
+
+    video.addEventListener('pause', () => {
+      if (isLikelyUserPause()) {
+        userPaused = true;
+        unexpectedPausedSinceAt = 0;
+        return;
+      }
+      if (!unexpectedPausedSinceAt) {
+        unexpectedPausedSinceAt = Date.now();
+      }
+    });
+
+    video.addEventListener('play', () => {
+      userPaused = false;
+      unexpectedPausedSinceAt = 0;
+    });
+
+    video.addEventListener('playing', () => {
+      userPaused = false;
+      unexpectedPausedSinceAt = 0;
+      resumeAttempts = 0;
+    });
+  }
+
+  function startUnexpectedPauseMonitor() {
+    if (resumeMonitorTimer) return;
+    resumeMonitorTimer = setInterval(() => {
+      if (!autoResumeLive) return;
+      const yt = getYouTubePlayer();
+      const video = getVideoElements()[0];
+      if (!yt && !video) return;
+      if (video) attachResumeVideoListeners(video);
+      if (!isAnyLiveStream(yt, video)) return;
+      if (userPaused) {
+        unexpectedPausedSinceAt = 0;
+        return;
+      }
+
+      const playerState =
+        yt && typeof yt.getPlayerState === 'function' ? yt.getPlayerState() : null;
+      if (playerState === 0 || (video && video.ended)) {
+        unexpectedPausedSinceAt = 0;
+        return;
+      }
+
+      const isPaused = playerState === 2 || Boolean(video && video.paused && video.readyState >= 2);
+      if (!isPaused) {
+        unexpectedPausedSinceAt = 0;
+        if (playerState === 1 || (video && !video.paused)) {
+          resumeAttempts = 0;
+        }
+        return;
+      }
+
+      // Skip if user just interacted inside the player
+      if (Date.now() - lastUserInteractionAt < 2500 || Date.now() - lastPauseKeyAt < 2500) {
+        return;
+      }
+
+      const now = Date.now();
+      if (!unexpectedPausedSinceAt) {
+        unexpectedPausedSinceAt = now;
+        return;
+      }
+
+      if (now - unexpectedPausedSinceAt >= RESUME_MIN_PAUSED_MS) {
+        resumeStoppedStream(yt, video);
+      }
+    }, RESUME_POLL_MS);
   }
 
   function attachLiveSyncVideoListeners(video) {
@@ -724,6 +851,16 @@
     true
   );
 
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key === ' ' || event.key === 'k' || event.key === 'K') {
+        lastPauseKeyAt = Date.now();
+      }
+    },
+    true
+  );
+
   window.addEventListener('message', (event) => {
     if (event.origin !== HOLODEX_ORIGIN) return;
 
@@ -754,6 +891,8 @@
 
     if (data.type === 'PLAY_NOW') {
       userPaused = false;
+      unexpectedPausedSinceAt = 0;
+      resumeAttempts = 0;
       bufferingSinceAt = 0;
       const yt = getYouTubePlayer();
       if (yt && typeof yt.playVideo === 'function') {
@@ -776,6 +915,7 @@
 
     if (data.type === 'PAUSE_NOW') {
       userPaused = true;
+      unexpectedPausedSinceAt = 0;
       bufferingSinceAt = 0;
       const yt = getYouTubePlayer();
       if (yt && typeof yt.pauseVideo === 'function') {
@@ -825,6 +965,9 @@
     }
 
     if (data.type === 'SET_FOCUS_AUDIO') {
+      if (typeof data.autoResumeLive === 'boolean') {
+        autoResumeLive = data.autoResumeLive;
+      }
       if (typeof data.autoSyncLive === 'boolean') {
         autoSyncLive = data.autoSyncLive;
       }
@@ -869,10 +1012,14 @@
 
       ensurePlayerReadyApply();
       if (autoSyncLive && !IS_TWITCH) startLiveSyncMonitor();
+      if (autoResumeLive) startUnexpectedPauseMonitor();
       return;
     }
 
     if (data.type === 'SET_GRID_QUALITY') {
+      if (typeof data.autoResumeLive === 'boolean') {
+        autoResumeLive = data.autoResumeLive;
+      }
       if (typeof data.autoSyncLive === 'boolean') {
         autoSyncLive = data.autoSyncLive;
       }
@@ -897,6 +1044,7 @@
       };
       ensurePlayerReadyApply();
       if (autoSyncLive && !IS_TWITCH) startLiveSyncMonitor();
+      if (autoResumeLive) startUnexpectedPauseMonitor();
       return;
     }
 

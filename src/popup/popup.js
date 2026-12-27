@@ -11,6 +11,7 @@ const DEFAULT_SETTINGS = {
   focusQuality: 'hd1080',
   gridQuality: 'large',
   autoSyncLive: true,
+  autoResumeLive: true,
   liveSyncThresholdSec: 15,
 };
 
@@ -27,6 +28,7 @@ const els = {
   lowerBgQuality: document.getElementById('lowerBgQuality'),
   useFullscreen: document.getElementById('useFullscreen'),
   unmuteFocused: document.getElementById('unmuteFocused'),
+  autoResumeLive: document.getElementById('autoResumeLive'),
   autoSyncLive: document.getElementById('autoSyncLive'),
   liveSyncThresholdRow: document.getElementById('live-sync-threshold-row'),
   liveSyncThresholdSec: document.getElementById('liveSyncThresholdSec'),
@@ -64,6 +66,7 @@ function renderSettings(settings) {
   els.lowerBgQuality.checked = Boolean(settings.lowerBgQuality);
   els.useFullscreen.checked = Boolean(settings.useFullscreen);
   els.unmuteFocused.checked = Boolean(settings.unmuteFocused);
+  els.autoResumeLive.checked = Boolean(settings.autoResumeLive);
   els.autoSyncLive.checked = Boolean(settings.autoSyncLive);
   els.liveSyncThresholdRow.classList.toggle('disabled', !settings.autoSyncLive);
   els.liveSyncThresholdSec.value = String(settings.liveSyncThresholdSec || 15);
@@ -160,6 +163,9 @@ els.useFullscreen.addEventListener('change', () =>
 );
 els.unmuteFocused.addEventListener('change', () =>
   saveSetting({ unmuteFocused: els.unmuteFocused.checked })
+);
+els.autoResumeLive.addEventListener('change', () =>
+  saveSetting({ autoResumeLive: els.autoResumeLive.checked })
 );
 els.autoSyncLive.addEventListener('change', () => {
   const checked = els.autoSyncLive.checked;
