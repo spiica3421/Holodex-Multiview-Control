@@ -11,7 +11,7 @@ const DEFAULT_SETTINGS = {
   focusQuality: 'hd1080',
   gridQuality: 'large',
   autoSyncLive: true,
-  liveSyncThresholdSec: 10,
+  liveSyncThresholdSec: 15,
 };
 
 const els = {
@@ -66,7 +66,7 @@ function renderSettings(settings) {
   els.unmuteFocused.checked = Boolean(settings.unmuteFocused);
   els.autoSyncLive.checked = Boolean(settings.autoSyncLive);
   els.liveSyncThresholdRow.classList.toggle('disabled', !settings.autoSyncLive);
-  els.liveSyncThresholdSec.value = String(settings.liveSyncThresholdSec || 10);
+  els.liveSyncThresholdSec.value = String(settings.liveSyncThresholdSec || 15);
   els.showBadges.checked = Boolean(settings.showBadges);
   els.showHud.checked = Boolean(settings.showHud);
   updatePresetHighlight(settings.duckVolume);

@@ -1,7 +1,7 @@
 /**
  * Runs in MAIN world inside embedded YouTube and Twitch player iframes.
- * Controls player volume, mute state, and adaptive quality (1080p focused,
- * 480p grid, 144p-240p background) for Holodex Multiview Focus Mode.
+ * Controls player volume, mute state, adaptive quality (YouTube only),
+ * and safe live-edge sync (YouTube only — never touches Twitch currentTime/quality).
  */
 (() => {
   const HOLODEX_ORIGIN = 'https://holodex.net';
@@ -11,6 +11,10 @@
   if (ancestors && ancestors.length > 0 && ancestors[ancestors.length - 1] !== HOLODEX_ORIGIN) {
     return;
   }
+
+  const IS_TWITCH =
+    window.location.hostname === 'player.twitch.tv' ||
+    window.location.hostname.endsWith('.twitch.tv');
 
   const YOUTUBE_QUALITY_ORDER = [
     'highres',
@@ -25,9 +29,9 @@
   ];
 
   const FOCUS_UPGRADE_DELAY_MS = 5000;
-  const LIVE_SYNC_COOLDOWN_MS = 20000;
-  const LIVE_SYNC_POLL_MS = 4000;
-  const LIVE_SYNC_BUFFER_TRIGGER_MS = 2000;
+  const LIVE_SYNC_COOLDOWN_MS = 45000;
+  const LIVE_SYNC_POLL_MS = 6000;
+  const LIVE_SYNC_BUFFER_TRIGGER_MS = 3000;
 
   let savedSnapshot = null;
   let activeTarget = null;
@@ -37,18 +41,21 @@
   let startupRetryTimer = null;
   let focusUpgradeTimer = null;
   let focusRepinTimer = null;
+  let unmuteRecoveryTimers = [];
   let focusedSinceAt = 0;
   let isFocusPinned = false;
   let pinnedTargetQuality = null;
+  let manualMaxQuality = null;
+  let manualPinnedExact = false;
   let repinCount = 0;
   let ytStateListenerAttached = false;
   let ytQualityListenerAttached = false;
   let pendingQualityRetry = false;
   let lastUserInteractionAt = 0;
 
-  // Auto-sync to live edge state
+  // Auto-sync to live edge state (YouTube live streams only)
   let autoSyncLive = true;
-  let liveSyncThresholdSec = 10;
+  let liveSyncThresholdSec = 15;
   let liveSyncTimer = null;
   let lastLiveSyncAt = 0;
   let bufferingSinceAt = 0;
@@ -72,6 +79,7 @@
   }
 
   function getYouTubePlayer() {
+    if (IS_TWITCH) return null;
     const el = document.getElementById('movie_player');
     if (el && typeof el.setVolume === 'function' && typeof el.getVolume === 'function') {
       return el;
@@ -85,6 +93,13 @@
 
   function hasReadyPlayer() {
     return Boolean(getYouTubePlayer() || getVideoElements().length > 0);
+  }
+
+  function clearUnmuteRecoveryTimers() {
+    for (const id of unmuteRecoveryTimers) {
+      clearTimeout(id);
+    }
+    unmuteRecoveryTimers = [];
   }
 
   function readCurrentState() {
@@ -120,14 +135,15 @@
     const video = getVideoElements()[0];
     const wasPlaying = Boolean(video && !video.paused);
 
+    clearUnmuteRecoveryTimers();
     yt.unMute();
 
     if (wasPlaying) {
       const recoverIfPaused = () => {
+        if (!activeTarget || activeTarget.role !== 'focused') return;
         if (Date.now() - lastUserInteractionAt < 1500) return;
-        if (video && video.paused) {
-          // Chrome autoplay policy paused playback when unmuting without frame gesture.
-          // Re-mute and resume so the stream does not freeze.
+        // Only recover genuine autoplay pauses — don't mute during normal buffering (readyState < 2)
+        if (video && video.paused && video.readyState >= 2) {
           if (typeof yt.mute === 'function') yt.mute();
           if (typeof yt.playVideo === 'function') {
             yt.playVideo();
@@ -136,26 +152,29 @@
           }
         }
       };
-      setTimeout(recoverIfPaused, 120);
-      setTimeout(recoverIfPaused, 450);
+      unmuteRecoveryTimers.push(setTimeout(recoverIfPaused, 180));
+      unmuteRecoveryTimers.push(setTimeout(recoverIfPaused, 550));
     }
   }
 
   function safeUnmuteVideo(video) {
     if (!video || !video.muted) return;
     const wasPlaying = !video.paused;
+
+    clearUnmuteRecoveryTimers();
     video.muted = false;
 
     if (wasPlaying) {
       const recoverIfPaused = () => {
+        if (!activeTarget || activeTarget.role !== 'focused') return;
         if (Date.now() - lastUserInteractionAt < 1500) return;
-        if (video.paused) {
+        if (video.paused && video.readyState >= 2) {
           video.muted = true;
           video.play().catch(() => {});
         }
       };
-      setTimeout(recoverIfPaused, 120);
-      setTimeout(recoverIfPaused, 450);
+      unmuteRecoveryTimers.push(setTimeout(recoverIfPaused, 180));
+      unmuteRecoveryTimers.push(setTimeout(recoverIfPaused, 550));
     }
   }
 
@@ -200,6 +219,13 @@
     return clean[clean.length - 1];
   }
 
+  function isQualityHigherThan(qualityA, qualityB) {
+    const idxA = YOUTUBE_QUALITY_ORDER.indexOf(qualityA);
+    const idxB = YOUTUBE_QUALITY_ORDER.indexOf(qualityB);
+    if (idxA === -1 || idxB === -1) return false;
+    return idxA < idxB;
+  }
+
   function attachYouTubeStateRetry(yt) {
     if (ytStateListenerAttached || !yt || typeof yt.addEventListener !== 'function') return;
     ytStateListenerAttached = true;
@@ -213,7 +239,8 @@
             : [];
         if (Array.isArray(levels) && levels.some((lvl) => lvl && lvl !== 'auto')) {
           pendingQualityRetry = false;
-          applyYouTubeQuality(yt, activeTarget.qualityMode, true);
+          const pin = activeTarget.role === 'focused' ? isFocusPinned : manualPinnedExact;
+          applyYouTubeQuality(yt, activeTarget.qualityMode, true, pin);
         }
       });
     } catch {
@@ -238,16 +265,33 @@
 
     try {
       yt.addEventListener('onPlaybackQualityChange', (newQuality) => {
-        if (!isFocusPinned || !activeTarget || activeTarget.role !== 'focused') return;
-        if (!pinnedTargetQuality || newQuality === pinnedTargetQuality) return;
-
-        // If the user just clicked inside the player (e.g. gear menu), respect their choice
-        if (Date.now() - lastUserInteractionAt < 4000) {
-          isFocusPinned = false;
+        // Guard 1: Keep manual ceiling/pin from reverting upward to highest quality
+        if (manualMaxQuality && isQualityHigherThan(newQuality, manualMaxQuality)) {
+          if (focusRepinTimer) clearTimeout(focusRepinTimer);
+          focusRepinTimer = setTimeout(() => {
+            focusRepinTimer = null;
+            const currentYt = getYouTubePlayer();
+            if (!currentYt || !manualMaxQuality) return;
+            applyYouTubeQuality(currentYt, manualMaxQuality, true, manualPinnedExact);
+          }, 800);
           return;
         }
 
-        if (repinCount >= 5) return;
+        // Guard 2: Keep focused stream pinned at its target quality (only when playing smoothly)
+        if (!isFocusPinned || !activeTarget || activeTarget.role !== 'focused') return;
+        if (!pinnedTargetQuality || newQuality === pinnedTargetQuality) return;
+
+        // Respect manual quality choices made inside the player gear menu
+        if (Date.now() - lastUserInteractionAt < 4000) {
+          isFocusPinned = false;
+          manualMaxQuality = null;
+          manualPinnedExact = false;
+          return;
+        }
+
+        // If quality jumped higher than pinned target, always cap it back down
+        const jumpedHigher = isQualityHigherThan(newQuality, pinnedTargetQuality);
+        if (!jumpedHigher && repinCount >= 2) return;
 
         if (focusRepinTimer) clearTimeout(focusRepinTimer);
         focusRepinTimer = setTimeout(() => {
@@ -256,75 +300,85 @@
           const currentYt = getYouTubePlayer();
           if (!currentYt) return;
 
+          // Never fight ABR downward while the stream is actively buffering
+          if (!jumpedHigher) {
+            const state =
+              typeof currentYt.getPlayerState === 'function' ? currentYt.getPlayerState() : null;
+            const video = getVideoElements()[0];
+            if (state !== 1 || (video && video.readyState < 3)) return;
+          }
+
           const cur =
             typeof currentYt.getPlaybackQuality === 'function'
               ? currentYt.getPlaybackQuality()
               : null;
           if (cur !== pinnedTargetQuality) {
-            repinCount += 1;
+            if (!jumpedHigher) repinCount += 1;
             applyYouTubeQuality(currentYt, activeTarget.qualityMode, true, true);
           }
-        }, 1200);
+        }, 3000);
       });
     } catch {
       // Ignore if player rejects listener
     }
   }
 
-  function isLiveStream(yt, video) {
-    if (yt && typeof yt.getVideoData === 'function') {
-      try {
-        const data = yt.getVideoData();
-        if (data && typeof data.isLive === 'boolean') return data.isLive;
-      } catch {
-        // Fallback below
-      }
+  function isYouTubeLiveStream(yt) {
+    if (!yt || typeof yt.getVideoData !== 'function') return false;
+    try {
+      const data = yt.getVideoData();
+      return Boolean(data && data.isLive === true);
+    } catch {
+      return false;
     }
-    if (video && video.duration === Infinity) return true;
-    return false;
   }
 
-  function getLiveEdgeSeconds(yt, video) {
-    if (yt && typeof yt.getDuration === 'function') {
-      const dur = yt.getDuration();
-      if (typeof dur === 'number' && Number.isFinite(dur) && dur > 10) {
-        return dur;
-      }
-    }
-    if (video && video.seekable && video.seekable.length > 0) {
-      const edge = video.seekable.end(video.seekable.length - 1);
-      if (Number.isFinite(edge) && edge > 10) return edge;
+  function getYouTubeLiveEdgeSeconds(yt) {
+    if (!yt || typeof yt.getDuration !== 'function') return null;
+    const dur = yt.getDuration();
+    if (typeof dur === 'number' && Number.isFinite(dur) && dur > 10) {
+      return dur;
     }
     return null;
   }
 
-  function getCurrentPlaybackTime(yt, video) {
-    if (yt && typeof yt.getCurrentTime === 'function') {
-      const t = yt.getCurrentTime();
-      if (typeof t === 'number' && Number.isFinite(t)) return t;
-    }
-    if (video && Number.isFinite(video.currentTime)) return video.currentTime;
+  function getYouTubeCurrentTime(yt) {
+    if (!yt || typeof yt.getCurrentTime !== 'function') return null;
+    const t = yt.getCurrentTime();
+    if (typeof t === 'number' && Number.isFinite(t)) return t;
     return null;
   }
 
   function jumpToLiveEdge(force = false, minBehindSec = null) {
+    // Never seek Twitch streams — mutating video.currentTime on Twitch MSE breaks buffering & A/V sync
+    if (IS_TWITCH) {
+      if (force) {
+        for (const video of getVideoElements()) {
+          if (video.paused) {
+            userPaused = false;
+            video.play().catch(() => {});
+          }
+        }
+      }
+      return false;
+    }
+
     const yt = getYouTubePlayer();
     const video = getVideoElements()[0];
-    if (!yt && !video) return false;
-    if (!isLiveStream(yt, video)) return false;
+    if (!yt || !isYouTubeLiveStream(yt)) return false;
 
     const now = Date.now();
     if (!force && now - lastLiveSyncAt < LIVE_SYNC_COOLDOWN_MS) return false;
 
     const playerState =
-      yt && typeof yt.getPlayerState === 'function' ? yt.getPlayerState() : null;
+      typeof yt.getPlayerState === 'function' ? yt.getPlayerState() : null;
     // Never seek while actively buffering — wait until playing resumes
     if (!force && (playerState === 3 || (video && video.readyState < 3 && !video.paused))) {
       return false;
     }
 
-    const edge = getLiveEdgeSeconds(yt, video);
-    const current = getCurrentPlaybackTime(yt, video);
+    const edge = getYouTubeLiveEdgeSeconds(yt);
+    const current = getYouTubeCurrentTime(yt);
     if (edge === null || current === null) return false;
 
     const behind = edge - current;
@@ -333,25 +387,18 @@
     const threshold = minBehindSec !== null ? minBehindSec : liveSyncThresholdSec;
     if (!force && behind <= threshold) return false;
 
+    // Seek 2s inside the live edge so audio/video land on a valid ready segment
     const safeEdge = Math.max(0, edge - 2);
     lastLiveSyncAt = now;
     bufferingSinceAt = 0;
 
     try {
-      if (yt) {
-        if (typeof yt.seekTo === 'function') {
-          yt.seekTo(safeEdge, true);
-        }
-        if (force && typeof yt.playVideo === 'function') {
-          userPaused = false;
-          yt.playVideo();
-        }
-      } else if (video) {
-        video.currentTime = safeEdge;
-        if (force && video.paused) {
-          userPaused = false;
-          video.play().catch(() => {});
-        }
+      if (typeof yt.seekTo === 'function') {
+        yt.seekTo(safeEdge, true);
+      }
+      if (force && typeof yt.playVideo === 'function') {
+        userPaused = false;
+        yt.playVideo();
       }
       return true;
     } catch {
@@ -360,7 +407,7 @@
   }
 
   function attachLiveSyncVideoListeners(video) {
-    if (!video || observedLiveVideos.has(video)) return;
+    if (IS_TWITCH || !video || observedLiveVideos.has(video)) return;
     observedLiveVideos.add(video);
 
     video.addEventListener('pause', () => {
@@ -382,27 +429,26 @@
       bufferingSinceAt = 0;
       if (!autoSyncLive || userPaused) return;
       if (bufferedMs >= LIVE_SYNC_BUFFER_TRIGGER_MS) {
-        // After recovering from a real buffer stall, snap back if >min(threshold, 8s) behind
-        const afterBufferThreshold = Math.min(liveSyncThresholdSec, 8);
-        jumpToLiveEdge(false, afterBufferThreshold);
+        jumpToLiveEdge(false, Math.max(10, liveSyncThresholdSec));
       }
     });
   }
 
   function startLiveSyncMonitor() {
-    if (liveSyncTimer) return;
+    // Never run live-sync polling on Twitch iframes
+    if (IS_TWITCH || liveSyncTimer) return;
     liveSyncTimer = setInterval(() => {
       if (!autoSyncLive) return;
       const yt = getYouTubePlayer();
       const video = getVideoElements()[0];
-      if (!yt && !video) return;
+      if (!yt) return;
       if (video) attachLiveSyncVideoListeners(video);
-      if (!isLiveStream(yt, video) || userPaused) return;
+      if (!isYouTubeLiveStream(yt) || userPaused) return;
 
       const playerState =
-        yt && typeof yt.getPlayerState === 'function' ? yt.getPlayerState() : null;
+        typeof yt.getPlayerState === 'function' ? yt.getPlayerState() : null;
       // Only check when smoothly playing (never interrupt active buffering)
-      const isPlaying = playerState === 1 || (playerState === null && video && !video.paused && video.readyState >= 3);
+      const isPlaying = playerState === 1 && (!video || video.readyState >= 3);
       if (!isPlaying) return;
 
       jumpToLiveEdge(false, liveSyncThresholdSec);
@@ -410,7 +456,7 @@
   }
 
   function applyYouTubeQuality(yt, qualityMode, force = false, pinExact = false) {
-    if (!yt || !qualityMode) return;
+    if (IS_TWITCH || !yt || !qualityMode) return;
     const cacheKey = `${qualityMode}|${pinExact}`;
     if (!force && cacheKey === lastAppliedQualityKey) return;
 
@@ -428,6 +474,10 @@
 
     try {
       if (qualityMode === 'auto') {
+        manualMaxQuality = null;
+        manualPinnedExact = false;
+        isFocusPinned = false;
+        pinnedTargetQuality = null;
         if (hasLevels) {
           const clean = levels.filter((lvl) => YOUTUBE_QUALITY_ORDER.includes(lvl));
           if (clean.length > 0 && typeof yt.setPlaybackQualityRange === 'function') {
@@ -440,6 +490,10 @@
       }
 
       if (qualityMode === 'bg_cap') {
+        manualMaxQuality = null;
+        manualPinnedExact = false;
+        isFocusPinned = false;
+        pinnedTargetQuality = null;
         if (typeof yt.setPlaybackQualityRange === 'function') {
           yt.setPlaybackQualityRange('tiny', 'small');
         }
@@ -449,14 +503,16 @@
       const target = hasLevels ? resolveAvailableQuality(levels, qualityMode) : qualityMode;
       if (!target) return;
 
+      attachYouTubeQualityGuard(yt);
+
       const currentQuality =
         typeof yt.getPlaybackQuality === 'function' ? yt.getPlaybackQuality() : null;
 
       if (pinExact) {
-        // After dwelling on the focused stream for 5s, force-upgrade and keep pinned
-        isFocusPinned = true;
-        pinnedTargetQuality = target;
-        attachYouTubeQualityGuard(yt);
+        if (activeTarget && activeTarget.role === 'focused') {
+          isFocusPinned = true;
+          pinnedTargetQuality = target;
+        }
         if (typeof yt.setPlaybackQualityRange === 'function') {
           yt.setPlaybackQualityRange(target, target);
         }
@@ -466,10 +522,16 @@
         return;
       }
 
-      // Immediate unlock (before 5s dwell completes): allow ABR to climb without a hard flush
-      const floor = ['tiny', 'small', 'medium', 'large'].includes(qualityMode)
-        ? 'tiny'
-        : 'small';
+      // Raise floor immediately on focus so streams coming from bg_cap (240p) don't stay stuck at 240p
+      let floor = 'tiny';
+      if (activeTarget && activeTarget.role === 'focused') {
+        floor =
+          target === 'hd1080' || target === 'hd1440' || target === 'hd2160'
+            ? 'hd720'
+            : target === 'hd720'
+            ? 'large'
+            : 'tiny';
+      }
 
       if (typeof yt.setPlaybackQualityRange === 'function') {
         yt.setPlaybackQualityRange(floor, target);
@@ -490,10 +552,6 @@
     try {
       const yt = getYouTubePlayer();
       if (yt) {
-        if (Math.round(yt.getVolume()) !== target100) {
-          yt.setVolume(target100);
-        }
-
         if (unmute) {
           safeUnmuteYouTube(yt);
         } else if (muted === true) {
@@ -503,21 +561,24 @@
         } else if (muted === false) {
           safeUnmuteYouTube(yt);
         }
+        if (Math.round(yt.getVolume()) !== target100) {
+          yt.setVolume(target100);
+        }
         return;
       }
 
-      // Twitch / generic HTML5 video fallback
+      // Twitch / generic HTML5 video
       for (const video of getVideoElements()) {
         attachTwitchVideoGuard(video);
-        if (Math.abs(video.volume - target01) > 0.01) {
-          video.volume = target01;
-        }
         if (unmute) {
           safeUnmuteVideo(video);
         } else if (muted === true && !video.muted) {
           video.muted = true;
         } else if (muted === false && video.muted) {
           safeUnmuteVideo(video);
+        }
+        if (Math.abs(video.volume - target01) > 0.01) {
+          video.volume = target01;
         }
       }
     } finally {
@@ -534,14 +595,14 @@
     const yt = getYouTubePlayer();
 
     if (activeTarget.role === 'grid') {
-      const key = `grid|${activeTarget.qualityMode}`;
+      const key = `grid|${activeTarget.qualityMode}|${Boolean(manualMaxQuality)}`;
       if (!force && key === lastAppliedKey) {
         return true;
       }
       lastAppliedKey = key;
 
       if (yt) {
-        applyYouTubeQuality(yt, activeTarget.qualityMode, force);
+        applyYouTubeQuality(yt, activeTarget.qualityMode, force, manualPinnedExact);
       }
       return true;
     }
@@ -569,6 +630,7 @@
         unmute: activeTarget.unmuteFocused,
       });
     } else {
+      clearUnmuteRecoveryTimers();
       twitchEnforceRemaining = 2;
       twitchEnforceDeadline = Date.now() + 1800;
       applyAudioState({
@@ -580,11 +642,17 @@
     }
 
     if (yt && activeTarget.qualityMode) {
+      // Respect explicit manual "Set all streams" lock while active
+      if (manualMaxQuality && activeTarget.role !== 'background') {
+        applyYouTubeQuality(yt, manualMaxQuality, force, manualPinnedExact);
+        return true;
+      }
+
       if (activeTarget.role === 'focused' && activeTarget.qualityMode !== 'auto') {
         const elapsed = focusedSinceAt ? Date.now() - focusedSinceAt : 0;
         const remaining = Math.max(0, FOCUS_UPGRADE_DELAY_MS - elapsed);
 
-        // First unlock from any 240p background cap immediately
+        // Immediately lift from 240p background cap to at least 480p/720p
         applyYouTubeQuality(yt, activeTarget.qualityMode, force, remaining === 0);
 
         if (remaining > 0) {
@@ -675,7 +743,7 @@
       if (typeof data.thresholdSec === 'number' && data.thresholdSec >= 5) {
         liveSyncThresholdSec = data.thresholdSec;
       }
-      if (autoSyncLive) startLiveSyncMonitor();
+      if (autoSyncLive && !IS_TWITCH) startLiveSyncMonitor();
       return;
     }
 
@@ -726,6 +794,7 @@
     }
 
     if (data.type === 'SET_QUALITY_NOW') {
+      if (IS_TWITCH) return;
       const mode = data.qualityMode || 'auto';
       focusedSinceAt = 0;
       isFocusPinned = false;
@@ -734,9 +803,17 @@
       clearFocusUpgradeTimer();
       lastAppliedQualityKey = null;
 
+      if (mode === 'auto') {
+        manualMaxQuality = null;
+        manualPinnedExact = false;
+      } else {
+        manualMaxQuality = mode;
+        manualPinnedExact = true;
+      }
+
       const yt = getYouTubePlayer();
       if (yt) {
-        applyYouTubeQuality(yt, mode, true, false);
+        applyYouTubeQuality(yt, mode, true, mode !== 'auto');
       }
 
       if (activeTarget) {
@@ -753,6 +830,10 @@
       }
       if (typeof data.liveSyncThresholdSec === 'number' && data.liveSyncThresholdSec >= 5) {
         liveSyncThresholdSec = data.liveSyncThresholdSec;
+      }
+      if (data.clearManualOverride) {
+        manualMaxQuality = null;
+        manualPinnedExact = false;
       }
       if (savedSnapshot === null && hasReadyPlayer()) {
         savedSnapshot = readCurrentState();
@@ -775,6 +856,7 @@
         pinnedTargetQuality = null;
         repinCount = 0;
         clearFocusUpgradeTimer();
+        clearUnmuteRecoveryTimers();
       }
 
       activeTarget = {
@@ -786,7 +868,7 @@
       };
 
       ensurePlayerReadyApply();
-      if (autoSyncLive) startLiveSyncMonitor();
+      if (autoSyncLive && !IS_TWITCH) startLiveSyncMonitor();
       return;
     }
 
@@ -802,18 +884,25 @@
       pinnedTargetQuality = null;
       repinCount = 0;
       clearFocusUpgradeTimer();
+      clearUnmuteRecoveryTimers();
+
+      if (data.clearManualOverride) {
+        manualMaxQuality = null;
+        manualPinnedExact = false;
+      }
+
       activeTarget = {
         role: 'grid',
-        qualityMode: data.qualityMode || 'large',
+        qualityMode: manualMaxQuality || data.qualityMode || 'large',
       };
       ensurePlayerReadyApply();
-      if (autoSyncLive) startLiveSyncMonitor();
+      if (autoSyncLive && !IS_TWITCH) startLiveSyncMonitor();
       return;
     }
 
     if (data.type === 'RESTORE_AUDIO') {
       const snapshot = savedSnapshot;
-      const nextQualityMode = data.qualityMode || 'auto';
+      const nextQualityMode = manualMaxQuality || data.qualityMode || 'auto';
       savedSnapshot = null;
       lastAppliedKey = null;
       lastAppliedQualityKey = null;
@@ -823,6 +912,7 @@
       repinCount = 0;
       twitchEnforceRemaining = 0;
       clearFocusUpgradeTimer();
+      clearUnmuteRecoveryTimers();
 
       if (snapshot) {
         applyAudioState({

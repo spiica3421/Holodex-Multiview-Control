@@ -18,7 +18,7 @@
     focusQuality: 'hd1080',
     gridQuality: 'large',
     autoSyncLive: true,
-    liveSyncThresholdSec: 10,
+    liveSyncThresholdSec: 15,
   };
 
   const VIDEO_IFRAME_SELECTOR = [
@@ -37,6 +37,7 @@
   let lastPathname = location.pathname;
   let iframeStateSignatures = new WeakMap();
   let lastCellListSignature = '';
+  let manualAllQualityOverride = null;
 
   function isMultiviewPage() {
     return location.pathname.startsWith('/multiview');
@@ -144,11 +145,13 @@
   }
 
   function getGridQualityMode() {
+    if (manualAllQualityOverride) return manualAllQualityOverride;
     if (!settings.enabled || !settings.adaptiveQuality) return 'auto';
     return settings.gridQuality || 'large';
   }
 
   function getFocusQualityMode() {
+    if (manualAllQualityOverride) return manualAllQualityOverride;
     if (!settings.adaptiveQuality) return 'auto';
     return settings.focusQuality || 'hd1080';
   }
@@ -156,6 +159,12 @@
   function getBackgroundQualityMode() {
     if (settings.lowerBgQuality) return 'bg_cap';
     return getGridQualityMode();
+  }
+
+  function isTwitchIframe(iframe) {
+    if (!iframe) return false;
+    const src = iframe.getAttribute('src') || '';
+    return src.includes('player.twitch.tv');
   }
 
   function applyStateToAllPlayers(force = false) {
@@ -177,7 +186,8 @@
               unmuteFocused: settings.unmuteFocused,
               qualityMode: getFocusQualityMode(),
               autoSyncLive: settings.autoSyncLive,
-              liveSyncThresholdSec: Number(settings.liveSyncThresholdSec) || 10,
+              liveSyncThresholdSec: Number(settings.liveSyncThresholdSec) || 15,
+              clearManualOverride: !manualAllQualityOverride,
             }
           : {
               type: 'SET_FOCUS_AUDIO',
@@ -186,14 +196,15 @@
               unmuteFocused: false,
               qualityMode: getBackgroundQualityMode(),
               autoSyncLive: settings.autoSyncLive,
-              liveSyncThresholdSec: Number(settings.liveSyncThresholdSec) || 10,
+              liveSyncThresholdSec: Number(settings.liveSyncThresholdSec) || 15,
             };
       } else {
         payload = {
           type: 'SET_GRID_QUALITY',
           qualityMode: getGridQualityMode(),
           autoSyncLive: settings.autoSyncLive,
-          liveSyncThresholdSec: Number(settings.liveSyncThresholdSec) || 10,
+          liveSyncThresholdSec: Number(settings.liveSyncThresholdSec) || 15,
+          clearManualOverride: !manualAllQualityOverride,
         };
       }
 
@@ -356,7 +367,12 @@
     liveBtn.addEventListener('click', (e) => {
       e.currentTarget.blur();
       const iframe = getCellIframe(focusedCell);
-      if (iframe) postMessageToIframe(iframe, { type: 'SYNC_TO_LIVE' });
+      if (!iframe) return;
+      if (isTwitchIframe(iframe)) {
+        showToast('Live sync is YouTube-only (protects Twitch playback)');
+        return;
+      }
+      postMessageToIframe(iframe, { type: 'SYNC_TO_LIVE' });
     });
     el.appendChild(liveBtn);
 
@@ -644,14 +660,15 @@
       let sent = 0;
       for (const cell of cells) {
         const iframe = getCellIframe(cell);
-        if (iframe && postMessageToIframe(iframe, { type: 'SYNC_TO_LIVE' })) {
+        if (!iframe || isTwitchIframe(iframe)) continue;
+        if (postMessageToIframe(iframe, { type: 'SYNC_TO_LIVE' })) {
           sent += 1;
         }
       }
       showToast(
         sent > 0
-          ? `Synced ${sent} stream${sent === 1 ? '' : 's'} to live`
-          : 'No active video streams'
+          ? `Synced ${sent} YouTube stream${sent === 1 ? '' : 's'} to live`
+          : 'No YouTube streams to sync'
       );
       sendResponse({ count: sent });
       return;
@@ -659,18 +676,22 @@
 
     if (message?.type === 'HFE_SET_ALL_QUALITY') {
       const mode = message.qualityMode || 'auto';
+      manualAllQualityOverride = mode === 'auto' ? null : mode;
+      iframeStateSignatures = new WeakMap();
+
       const cells = isMultiviewPage() ? getVideoCells() : [];
       let sent = 0;
       for (const cell of cells) {
         const iframe = getCellIframe(cell);
-        if (iframe && postMessageToIframe(iframe, { type: 'SET_QUALITY_NOW', qualityMode: mode })) {
+        if (!iframe || isTwitchIframe(iframe)) continue;
+        if (postMessageToIframe(iframe, { type: 'SET_QUALITY_NOW', qualityMode: mode })) {
           sent += 1;
         }
       }
       showToast(
         sent > 0
-          ? `Set ${sent} stream${sent === 1 ? '' : 's'} → ${formatQualityLabel(mode)}`
-          : 'No active video streams'
+          ? `Set ${sent} YouTube stream${sent === 1 ? '' : 's'} → ${formatQualityLabel(mode)}`
+          : 'No YouTube streams active'
       );
       sendResponse({ count: sent, qualityMode: mode });
       return;
@@ -683,6 +704,9 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'sync') return;
+    if (changes.adaptiveQuality || changes.focusQuality || changes.gridQuality) {
+      manualAllQualityOverride = null;
+    }
     for (const [key, change] of Object.entries(changes)) {
       if (key in DEFAULT_SETTINGS) {
         settings[key] = change.newValue;
